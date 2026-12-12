@@ -14,6 +14,7 @@ from app.balances import from_cents
 from app.chat.service import chat_panel_state
 from app.config import local_today
 from app.db import get_connection
+from app.entity_status import entity_view
 from app.models import MANUAL_MARK_SOURCE
 
 if TYPE_CHECKING:
@@ -278,7 +279,7 @@ async def home_context(request: Request) -> dict[str, Any]:
     Returns:
         dict[str, Any]: Template values for ``pages/home.html``.
     """
-    entities = await cache.get_entities()
+    entities = [entity_view(row) for row in await cache.get_entities()]
     upcoming = sorted(
         (e for e in entities if e["next_date"]),
         key=lambda e: str(e["next_date"]),

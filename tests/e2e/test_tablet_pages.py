@@ -101,13 +101,26 @@ PAGES: tuple[PageSpec, ...] = (
         "entities",
         "/entities",
         "Entities",
-        ("Example Holdings LLC", LONG_ENTITY_NAME),
+        (
+            "Example Holdings LLC",
+            LONG_ENTITY_NAME,
+            "Due within 60 days",
+            "Overdue",
+            "Current",
+            "No date on file",
+            "Not available",
+        ),
     ),
     PageSpec(
         "entity-detail",
         "/entities/ent-alpha",
         "Example Holdings LLC",
-        ("Example Operating Agreement.pdf", "Back to all entities"),
+        (
+            "Example Operating Agreement.pdf",
+            "Back to all entities",
+            "Compliance",
+            "Due within 60 days",
+        ),
     ),
     PageSpec(
         "entity-detail-long-names",

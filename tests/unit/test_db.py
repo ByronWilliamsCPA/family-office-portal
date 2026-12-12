@@ -205,6 +205,7 @@ def test_migration_two_adds_reconciled_through_to_an_older_database(
     with sqlite3.connect(tmp_db_path) as conn:
         conn.executescript(
             "ALTER TABLE account_balances DROP COLUMN reconciled_through;"
+            "ALTER TABLE entities DROP COLUMN compliance_status;"
             "PRAGMA user_version = 1;"
         )
         conn.execute(
@@ -224,3 +225,34 @@ def test_migration_two_adds_reconciled_through_to_an_older_database(
     assert version >= 2
     assert "reconciled_through" in columns
     assert row == (5, None)
+
+
+def test_migration_three_adds_compliance_status_to_an_older_database(
+    tmp_db_path: Path,
+) -> None:
+    """A database at version 2 gains ``compliance_status`` and keeps its rows.
+
+    # noqa
+    """
+    db.init_schema(str(tmp_db_path))
+    with sqlite3.connect(tmp_db_path) as conn:
+        conn.executescript(
+            "ALTER TABLE entities DROP COLUMN compliance_status;"
+            "PRAGMA user_version = 2;"
+        )
+        conn.execute(
+            "INSERT INTO entities (id, name, status, next_date, fetched_at) "
+            "VALUES ('e1', 'Example LLC', 'active', '2026-12-01', 'x')"
+        )
+    db.init_schema(str(tmp_db_path))
+    db.init_schema(str(tmp_db_path))
+    with sqlite3.connect(tmp_db_path) as conn:
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(entities)")}
+        row = conn.execute(
+            "SELECT name, next_date, compliance_status FROM entities"
+        ).fetchone()
+        version = db.schema_version(conn)
+    assert version == db.MIGRATIONS[-1][0]
+    assert version >= 3
+    assert "compliance_status" in columns
+    assert row == ("Example LLC", "2026-12-01", None)

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/status_label.html" import status_label %}
 {% block title %}{{ entity['name'] }} - Family Office{% endblock %}
 {% block content %}
 <p class="mb-2"><a class="inline-block py-2 text-blue-800 underline" href="/entities">Back to all entities</a></p>
@@ -7,6 +8,7 @@
   {% if entity['type'] %}<div><dt class="text-slate-500">Type</dt><dd>{{ entity['type'] | upper if entity['type'] | length <= 4 else entity['type'] | title }}</dd></div>{% endif %}
   {% if entity['state'] %}<div><dt class="text-slate-500">State</dt><dd>{{ entity['state'] }}</dd></div>{% endif %}
   {% if entity['status'] %}<div><dt class="text-slate-500">Status</dt><dd>{{ entity['status'] | title }}</dd></div>{% endif %}
+  {% if entity['status_label'] %}<div><dt class="text-slate-500">Compliance</dt><dd>{{ status_label(entity['status_label']) }}</dd></div>{% endif %}
   {% if entity['next_date'] %}<div><dt class="text-slate-500">Next date</dt><dd>{{ entity['next_date'] | friendly_date }}</dd></div>{% endif %}
 </dl>
 <h2 class="text-xl font-semibold mb-3">Documents</h2>

@@ -43,6 +43,7 @@ _ENTITY_DEFAULTS: dict[str, Any] = {
     "state": "WY",
     "status": "current",
     "next_date": "2026-12-01",
+    "compliance_status": None,
     "fetched_at": None,
 }
 _HOLDING_DEFAULTS: dict[str, Any] = {
@@ -76,7 +77,7 @@ def _seed_entity(path: Path, **overrides: Any) -> None:
     with sqlite3.connect(path) as conn:
         conn.execute(
             "INSERT INTO entities (id, name, type, state, status, next_date, "
-            "fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "compliance_status, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 row["entity_id"],
                 row["name"],
@@ -84,6 +85,7 @@ def _seed_entity(path: Path, **overrides: Any) -> None:
                 row["state"],
                 row["status"],
                 row["next_date"],
+                row["compliance_status"],
                 fetched,
             ),
         )
@@ -185,6 +187,26 @@ async def test_get_entities_returns_all_seeded_rows(initialized_db: Path) -> Non
     _seed_entity(initialized_db, entity_id="ent-2", name="LLC Two")
     rows = list(await cache.get_entities())
     assert len(rows) == 2
+
+
+async def test_entity_readers_return_the_compliance_status(
+    initialized_db: Path,
+) -> None:
+    """Both entity readers carry the cached compliance word and date."""
+    _seed_entity(
+        initialized_db,
+        entity_id="ent-c",
+        compliance_status="overdue",
+        next_date="2026-11-01",
+    )
+    _seed_entity(initialized_db, entity_id="ent-n", compliance_status=None)
+    by_id = {r["id"]: r for r in await cache.get_entities()}
+    assert by_id["ent-c"]["compliance_status"] == "overdue"
+    assert by_id["ent-c"]["next_date"] == "2026-11-01"
+    assert by_id["ent-n"]["compliance_status"] is None
+    one = await cache.get_entity("ent-c")
+    assert one is not None
+    assert one["compliance_status"] == "overdue"
 
 
 # --------------------------------------------------------------------------- #

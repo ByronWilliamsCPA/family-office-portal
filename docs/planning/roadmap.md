@@ -54,7 +54,7 @@ housekeeping and the checks on the real tablet.
 | Home | Built: balances, trend, sources, coming up, recent documents, question panel | B3 (llc-manager connected); B4 (collector delivery) |
 | Documents | Built: folders, name search, inline preview, download through the file proxy (ADR-007), confidential documents hidden from Viewers | B3 (llc-manager connected); open a PDF in the tablet's browser; time a large file |
 | Finances | Built on delivered balances: totals, per owner, cash, 90-day trend, manual marks page for admins | Totals exclude home, vehicles and loans (stated on the page); real collector delivery |
-| Entities | List and detail built; the "Next date" column is blank for every entity today because llc-manager returns no `next_date` (verified in its schema, 2026-11-04) | Green, yellow and red status and "due within 60 days" labels, which need llc-manager backend work first (A5) |
+| Entities | List and detail built; the "Next date" column is blank for every entity today because llc-manager returns no `next_date` (verified in its schema, 2026-11-04) | Status labels are built (A5, branch `claude/nice-ramanujan-qf0ith`): green current, yellow "Due within 60 days", red overdue, grey when nothing is on file; they show only when llc-manager sends the `compliance` summary of llc-manager #120 (open, not merged), so nothing changes on screen until then |
 | Portfolio | Built: account list from the delivered balances (no backend needed, #83, O5); per-security table from cache only, shown when the holdings backend is connected and holdings exist; refresh jobs scheduled every 2 hours; in the initial release | B4 for the account list; B7 only for the per-security table; C9; no performance or sector charts |
 | Document search and indexer (ADR-006, ADR-008) | Built; off until its settings exist; in the initial release | Search stack deployed (B5) |
 | Question panel (ADR-009) | Built; off unless configured; admins only by default; in the initial release for everyone; per-user rate limit and one question at a time (6 a minute, 60 an hour by default) | Search (B5), model route and instructions file (B6), the real check of the model-down message (C8) |
@@ -66,7 +66,7 @@ housekeeping and the checks on the real tablet.
 | Milestone | Status | Notes |
 | --- | --- | --- |
 | M0: Dev environment and auth shell | Code done | Needs the proxy and identity provider wiring in homelab-infra and a real header check |
-| M1: Entities section live | Partly done | List and detail work; status labels missing; needs llc-manager connected |
+| M1: Entities section live | Partly done | List and detail work; status labels built and waiting on llc-manager #120; needs llc-manager connected |
 | M2: Documents section live | Code done | Needs llc-manager connected, the search stack (B5) and the real-file and real-search checks below |
 | M3: Finances and Portfolio live | Finances code done; Portfolio code done, jobs scheduled (A11, 2026-11-04) | Finances needs the collector delivering (B4); Portfolio **at risk**: the two backends do not serve what the jobs call (B7, see "Findings of 2026-11-04") |
 | M3a: Question panel live for everyone | Code done, rate limit included (A10, 2026-11-04) | Needs search (B5), the model route (B6) and the panel checks below |
@@ -128,7 +128,7 @@ Each item is one small pull request.
 | A2 | **Done (#72).** README covers the question panel, search and indexer settings and the manual marks page, and its proxy example now carries the one-worker flag and a placeholder for the proxy network range instead of a fixed narrower range. The Dockerfile still ships a broader private range with the note to narrow it once the proxy network range is pinned (B2) | A wrong proxy range misreads client addresses; a second worker runs every scheduled job twice |
 | A3 | **Done (#76 and #74).** The tech spec no longer names `family_office` (documents come from llc-manager; the four backends are llc-manager, pp-security-master, xero_crypto and data-ingestor), the stale "stubs at Phase 0" docstring is corrected, and the plan's cadences state the 2 hour interval for holdings and positions | Plans that disagree with the code mislead the next reader |
 | A4 | **Done (#73).** The advisory behind the `py` entry (PYSEC-2022-42969) was withdrawn, so the audit no longer reports it against the locked version. The ignore flags are removed from both security workflows and the entry in `docs/known-vulnerabilities.md` is marked resolved, so no overdue entry remains to trip the release gate | A stale entry past its reassessment date trips the release gate |
-| A5 | **Open, blocked on llc-manager backend work (verified 2026-11-04).** Entity status labels: colour plus plain-English text, and "due within 60 days" | Phase 1 acceptance criterion. llc-manager's API serves no compliance fields: they exist only in its database models, with no route that returns them. See "Findings of 2026-11-04" for the fields available today and the ones A5 needs |
+| A5 | **Built, waits on llc-manager #120 (not done).** Entity status labels: colour plus plain-English text, and "due within 60 days". Code reads the optional `compliance` object (`next_due_date`, `status`, `registered_agent_name`) in one module, `app/entity_status.py`, stores the status word in a new `entities.compliance_status` column (migration 3) and shows the label on the Entities list, entity detail and Home "Coming up". With no `compliance` in the response, pages render as before. | Phase 1 acceptance criterion. Cannot be called done until llc-manager #120 merges (or an equivalent) and the status words and 60 day window are agreed; re-check the field names and words in `tests/unit/test_entity_status.py` against the merged code. The browser (Playwright) cases for the labels are written but have not been run |
 | A6 | **Done (#75).** 45 page tests: each page renders with the cache stale or its backend returning 500 and shows the "last updated" label, never an error page | Phase 4 criterion |
 | A7 | **Done except two parts (#78).** Playwright is a dev-only extra. The suite (`-m e2e`, `tests/e2e/`) checks every page at 1024x768 (layout, text clipping, headings, labels, tap targets of 44 pixels, JavaScript-off readability, the back button, the two-click rule, axe-core accessibility), and 11 templates were raised to 44 pixel tap targets. Left: the CI job (`e2e.yml`) is not a required check, and 1366x768 and the real tablet are still checked by hand (C5) | Phase 4 criterion |
 | A8 | **Done (#79).** Deployment runbook at `docs/operations/runbook.md`: required settings, one worker, timezone, secrets by name, backup and restore of the SQLite file (the daily balance history is not a cache), scheduling the indexer, key rotation, how to read the admin refresh status. Written from the code and the Dockerfile; the backup, restore and scheduling examples have not been run on the real deployment (its "Not yet proven" list stays open) | The runbook is only as good as its first real run |
@@ -136,8 +136,8 @@ Each item is one small pull request.
 | A10 | **Done (#77).** Per-user rate limit for the question panel (`CHAT_RATE_LIMIT_PER_MINUTE` 6 and `CHAT_RATE_LIMIT_PER_HOUR` 60 by default) and one question in flight per user, recorded in ADR-009 ("Rate limiting" and "Accepted limits"). The model-down message is a plain sentence and is covered by tests; the check with the real service stopped stays in C8 | Required: the panel is on for everyone (O2) |
 | A11 | **Done (#74).** `refresh_holdings` and `refresh_positions` are in `JOBS` on a 2 hour interval, and the Portfolio empty-state sentence is fixed | Required: Portfolio is in the release (O4) |
 
-A1 to A4, A6, A7, A8, A10 and A11 are done. A5 waits for llc-manager backend
-work (B3 and the findings below), and A9 comes last.
+A1 to A4, A6, A7, A8, A10 and A11 are done. A5 is built and waits for llc-manager backend
+work (#120, B3 and the findings below), and A9 comes last.
 
 ### B. Work outside this repository
 
@@ -238,8 +238,8 @@ Steps 4 to 6 are independent of each other and can run in parallel.
 - **Entity compliance summary (A5, B3).** The llc-manager change that adds a
   computed compliance summary to entity responses is in review as llc-manager
   PR #120. It is an enabler for the entity status labels, not the whole answer:
-  open product questions remain, so it is not merged. A5 stays blocked until it
-  lands and the status vocabulary is agreed.
+  open product questions remain, so it is not merged. A5's code is built against it (optional fields, one mapping module);
+  A5 is not done until #120 lands and the status vocabulary is agreed.
 - **SonarCloud on `main`.** The scan fails only at its Quality Gate step, because
   no quality gate is assigned to the project in SonarCloud. That is a setting in
   SonarCloud, not a code problem. #ASSUME the scan itself completes and reports
@@ -289,7 +289,7 @@ user can reach all five section shells.
 
 ## Phase 1: Entities
 
-**Status: mostly built.** Remaining: A5 (status labels), B3.
+**Status: mostly built.** Remaining: A5 (status labels are built and wait on llc-manager #120), B3.
 
 ### Objective
 
@@ -305,7 +305,7 @@ the entity list with compliance status and dates.
 - [x] APScheduler configured; `refresh_entities` job calling `llc-manager` every
   4 hours
 - [x] Entities section: list and per-entity detail
-- [ ] Green, yellow and red status labels with plain-English text (A5)
+- [ ] Green, yellow and red status labels with plain-English text (A5): built, waits on llc-manager #120
 - [x] Home page "coming up" items
 - [x] Staleness indicator when the cache is older than 8 hours
 - [x] `refresh_log` populated after each refresh run
@@ -327,8 +327,8 @@ the entity list with compliance status and dates.
 
 **Acceptance criteria**:
 
-- [ ] Each entity shows a colour-coded status indicator and plain-English label (A5)
-- [ ] "Due within 60 days" entities show a clear label, not just a colour (A5)
+- [ ] Each entity shows a colour-coded status indicator and plain-English label (A5): built, waits on llc-manager #120
+- [ ] "Due within 60 days" entities show a clear label, not just a colour (A5): built, waits on llc-manager #120
 - [x] No raw identifiers (EIN, state ID) visible to primary users in list view
 
 ## Phase 2: Documents
@@ -429,7 +429,7 @@ crypto positions from `xero_crypto` (shown in the Finances page's Digital curren
 
 ## Phase 4: Resilience and polish
 
-**Status: mostly built.** Remaining: A5, A9, the plain-language session prompt, and C5 to C9.
+**Status: mostly built.** Remaining: A5 (built, waits on llc-manager #120), A9, the plain-language session prompt, and C5 to C9.
 
 ### Objective
 

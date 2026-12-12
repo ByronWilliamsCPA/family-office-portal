@@ -164,6 +164,12 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         ALTER TABLE account_balances ADD COLUMN reconciled_through TEXT;
         """,
     ),
+    (
+        3,
+        """
+        ALTER TABLE entities ADD COLUMN compliance_status TEXT;
+        """,
+    ),
 )
 
 

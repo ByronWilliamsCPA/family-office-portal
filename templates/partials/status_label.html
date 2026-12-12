@@ -1,0 +1,14 @@
+{# Compliance status: colour plus plain words, never colour alone.
+   `label` is an app.entity_status.StatusLabel or None (nothing reported). #}
+{% macro status_label(label) %}
+{% if label %}
+{% set tone = {
+  'current': 'bg-green-100 text-green-900 border-green-700',
+  'due_soon': 'bg-yellow-100 text-yellow-900 border-yellow-700',
+  'overdue': 'bg-red-100 text-red-900 border-red-700',
+  'no_date': 'bg-slate-100 text-slate-800 border-slate-500',
+  'unavailable': 'bg-slate-100 text-slate-800 border-slate-500',
+}[label.state.value] %}
+<span class="inline-block rounded-full border px-3 py-1 text-base font-medium {{ tone }}" data-status="{{ label.state.value }}">{{ label.text }}</span>
+{% endif %}
+{% endmacro %}

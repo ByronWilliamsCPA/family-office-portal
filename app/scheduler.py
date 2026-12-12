@@ -46,6 +46,7 @@ from app.config import (
     load_settings,
 )
 from app.db import connect_sync
+from app.entity_status import parse_compliance
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -480,21 +481,23 @@ def _write_entities(
 ) -> int:
     conn.execute("DELETE FROM entities")
     for item in items:
+        compliance = parse_compliance(item)
         active = item.get("is_active")
         status = item.get("status") or (
             None if active is None else ("active" if active else "inactive")
         )
         conn.execute(
             "INSERT INTO entities (id, name, type, state, agent, status, next_date, "
-            "fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "compliance_status, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 str(item["id"]),
                 item.get("name") or item["legal_name"],
                 item.get("type") or item.get("entity_type"),
                 item.get("state") or item.get("formation_state"),
-                item.get("agent"),
+                item.get("agent") or compliance.agent,
                 status,
-                item.get("next_date"),
+                compliance.next_date,
+                compliance.status,
                 fetched_at,
             ),
         )

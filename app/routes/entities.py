@@ -11,6 +11,7 @@ from starlette.responses import (
 )
 
 from app import cache
+from app.entity_status import entity_view
 from app.routes._context import freshness, include_confidential
 from app.templating import render
 
@@ -38,7 +39,7 @@ async def entities_index(request: Request) -> Response:
         request,
         "pages/entities.html",
         section="entities",
-        entities=await cache.get_entities(),
+        entities=[entity_view(row) for row in await cache.get_entities()],
         **(await freshness("entities")),
     )
 
@@ -75,6 +76,6 @@ async def entity_detail(request: Request, entity_id: str) -> Response:
         request,
         "pages/entity_detail.html",
         section="entities",
-        entity=entity,
+        entity=entity_view(entity),
         documents=documents,
     )

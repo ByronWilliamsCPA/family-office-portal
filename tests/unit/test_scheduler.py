@@ -1193,3 +1193,101 @@ def test_refresh_skips_when_same_service_is_running(initialized_db: Path) -> Non
         lock.release()
     with sqlite3.connect(initialized_db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM refresh_log").fetchone()[0] == 0
+
+
+# --------------------------------------------------------------------------- #
+# Entity compliance summary (llc-manager PR #120, optional)
+# --------------------------------------------------------------------------- #
+
+
+def _refresh_with(payload: Any) -> None:
+    with patch("httpx.Client", return_value=_mock_client(_mock_response(payload))):
+        scheduler.refresh_entities()
+
+
+def _entity_cache(path: Path) -> dict[str, tuple[Any, ...]]:
+    with sqlite3.connect(path) as conn:
+        rows = conn.execute(
+            "SELECT id, status, next_date, compliance_status, agent FROM entities"
+        ).fetchall()
+    return {r[0]: r[1:] for r in rows}
+
+
+def test_refresh_entities_stores_the_compliance_summary(initialized_db: Path) -> None:
+    """The nested compliance object lands in the cache columns.
+
+    ``status`` keeps meaning active or inactive; the compliance word goes in
+    its own column.
+    """
+    _refresh_with(
+        [
+            {
+                "id": "e1",
+                "legal_name": "Example Holdings LLC",
+                "entity_type": "llc",
+                "is_active": True,
+                "compliance": {
+                    "next_due_date": "2027-04-01",
+                    "status": "due_soon",
+                    "registered_agent_name": "Example Registered Agents Inc",
+                },
+            }
+        ]
+    )
+    assert _entity_cache(initialized_db)["e1"] == (
+        "active",
+        "2027-04-01",
+        "due_soon",
+        "Example Registered Agents Inc",
+    )
+
+
+def test_refresh_entities_without_compliance_is_unchanged(
+    initialized_db: Path,
+) -> None:
+    """Today's llc-manager (no summary) stores no date and no compliance status."""
+    _refresh_with([{"id": "e1", "legal_name": "Example LLC", "is_active": True}])
+    assert _entity_cache(initialized_db)["e1"] == ("active", None, None, None)
+
+
+@pytest.mark.parametrize(
+    "compliance",
+    [
+        None,
+        "overdue",
+        [],
+        {},
+        {"status": 5, "next_due_date": "never"},
+        {"status": None, "next_due_date": {"a": 1}, "registered_agent_name": 3},
+    ],
+)
+def test_refresh_entities_survives_a_garbled_summary(
+    initialized_db: Path, compliance: Any
+) -> None:
+    """A malformed summary never fails the refresh or stores a bad date."""
+    _refresh_with([{"id": "e1", "legal_name": "Example LLC", "compliance": compliance}])
+    _, next_date, status, agent = _entity_cache(initialized_db)["e1"]
+    assert next_date is None
+    assert agent is None
+    assert status in (None, "unrecognised")
+    with sqlite3.connect(initialized_db) as conn:
+        last = conn.execute(
+            "SELECT status FROM refresh_log WHERE service = 'llc-manager' "
+            "ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    assert last == ("success",)
+
+
+def test_refresh_entities_keeps_a_top_level_agent(initialized_db: Path) -> None:
+    """An explicit top-level agent beats the summary's agent name."""
+    _refresh_with(
+        [
+            {
+                "id": "e1",
+                "legal_name": "Example LLC",
+                "agent": "Top Level Agent",
+                "compliance": {"status": "current", "registered_agent_name": "Other"},
+            }
+        ]
+    )
+    assert _entity_cache(initialized_db)["e1"][3] == "Top Level Agent"
