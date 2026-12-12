@@ -14,6 +14,7 @@ from app.balances import from_cents
 from app.chat.service import chat_panel_state
 from app.config import local_today
 from app.db import get_connection
+from app.entity_status import entity_view
 from app.models import MANUAL_MARK_SOURCE
 
 if TYPE_CHECKING:
@@ -180,13 +181,14 @@ SOURCE_LABELS: MappingProxyType[str, str] = MappingProxyType(
 # listed under "company and trust", and accounts with no cached owner get a
 # heading of their own.
 # #ASSUME: external resource: the entities backend (llc-manager) reports
-# people and households with the types ``individual`` and ``household``. Its
-# released type list (llc, corporation, s_corporation, partnership,
-# sole_proprietorship, trust, non_profit, other) does not have them yet; they
-# arrive with llc-manager PR #105. Until then the people heading stays empty
-# and every owner is listed under "company and trust".
-# #VERIFY: after llc-manager PR #105 merges, confirm the type strings match
-# these two values exactly (they are compared lowercased).
+# people and households with the types ``individual`` and ``household``. The
+# llc-manager entity model has both (merged in its PR #105; checked in its
+# ``models/entity.py`` and the seed on 2026-12-12), next to llc,
+# corporation, s_corporation, partnership, sole_proprietorship, trust,
+# non_profit and other.
+# #VERIFY: if llc-manager renames either type, update these two values; they
+# are compared lowercased, and a renamed person would be listed under
+# "company and trust".
 PEOPLE_KINDS = frozenset({"individual", "household"})
 
 # A line needs two points; one day of history is a table row only.
@@ -278,7 +280,7 @@ async def home_context(request: Request) -> dict[str, Any]:
     Returns:
         dict[str, Any]: Template values for ``pages/home.html``.
     """
-    entities = await cache.get_entities()
+    entities = [entity_view(row) for row in await cache.get_entities()]
     upcoming = sorted(
         (e for e in entities if e["next_date"]),
         key=lambda e: str(e["next_date"]),

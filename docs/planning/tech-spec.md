@@ -136,8 +136,11 @@ CREATE TABLE entities (
     type        TEXT NOT NULL,             -- 'LLC' | 'Trust'
     state       TEXT NOT NULL,
     agent       TEXT,
-    status      TEXT NOT NULL,             -- 'current' | 'due_soon' | 'overdue'
-    next_date   TEXT,                      -- ISO8601 date string
+    status      TEXT NOT NULL,             -- active or inactive (llc-manager `is_active`)
+    next_date   TEXT,                      -- ISO8601 date; `compliance.next_due_date`
+    compliance_status TEXT,                -- migration 3: llc-manager `compliance.status`
+                                           -- word as sent (lower case); NULL when no
+                                           -- compliance summary was sent
     fetched_at  TEXT NOT NULL              -- ISO8601 datetime
 );
 
@@ -227,7 +230,7 @@ CREATE TABLE refresh_log (
 
 | Service | Expected endpoint | Response shape |
 | --- | --- | --- |
-| `llc-manager` | `GET /api/v1/entities` | `[{id, name, type, state, agent, status, next_date, ...}]` |
+| `llc-manager` | `GET /api/v1/entities` | `{items: [{id, legal_name, entity_type, formation_state, is_active, ...}], total}`, plus an optional `compliance` object (llc-manager PR #120, unmerged): `{next_due_date: date or null, status: current, due_soon, overdue or unknown, registered_agent_name: text or null}`. All of `compliance` is optional; the portal's one mapping module is `app/entity_status.py` (see Entity status labels below) |
 | `pp-security-master` | `GET /api/v1/portfolio/summary` | `{holdings: [...], performance: [...]}` |
 | `xero_crypto` | `GET /api/v1/positions` | `[{asset, quantity, usd_value, ...}]` |
 | `llc-manager` (documents) | `GET /api/v1/documents` | `{items: [{id, title, category, entity_id, document_type, document_date, is_confidential, created_at, updated_at, ...}], total}` |
@@ -241,6 +244,32 @@ contacted by the portal. Each backend service owns its own integration with thes
 (API key in header, private network restriction, mTLS) must be confirmed with each `#ASSUME` `#VERIFY`
 backend team before Phase 1 begins. The portal sends the key from
 `BACKEND_<NAME>_API_KEY` as `X-API-Key` on every request to that backend.
+
+### Entity status labels (A5)
+
+Built, and waiting on llc-manager PR #120 (open, not merged). The refresh job reads
+the optional `compliance` object of each entity (`app/entity_status.py` is the only
+file that names its fields and words) and stores `next_due_date` in `entities.next_date`,
+the status word in `entities.compliance_status`, and the agent name in `entities.agent`
+when no top-level `agent` is sent.
+
+| llc-manager `compliance.status` | Label shown | Colour |
+| --- | --- | --- |
+| `current` | Current | green |
+| `due_soon` | Due within 60 days | yellow |
+| `overdue` | Overdue | red |
+| `unknown` | No date on file | grey |
+| any other word | Not available | grey |
+| no `compliance` object | no label | none |
+
+A label always carries words; colour is never the only signal. A malformed date or status is
+dropped or shown as "Not available", never an error. The window is llc-manager's (60 days);
+the portal never moves a date from one band to another except one case: a cached `current` or
+`due_soon` whose date is before today in `DISPLAY_TIMEZONE` is shown as Overdue, because the
+cache has aged past the date.
+
+Assumption (`#ASSUME`, external resources): the field names, words and window above match llc-manager #120.
+Check (`#VERIFY`): re-read #120's `schemas/compliance.py` and `services/compliance.py` when it merges.
 
 ### Environment Variables (`.env.example`)
 

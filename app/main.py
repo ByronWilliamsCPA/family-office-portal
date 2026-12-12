@@ -34,6 +34,7 @@ from app.config import (
 )
 from app.db import init_schema
 from app.middleware import AuthConfigError, AuthentikAuthMiddleware, AuthentikSettings
+from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.routes import (
     admin,
     balances,
@@ -132,6 +133,11 @@ app: FastAPI = FastAPI(
     contact={"name": "Byron Williams"},
     license_info={"name": "MIT", "identifier": "MIT"},
     lifespan=lifespan,
+    # No interactive docs or schema route: the contract is exported to
+    # docs/api/openapi.json by scripts/export_openapi.py (app.openapi()).
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
     openapi_tags=[
         {"name": "health", "description": "Liveness probes for orchestrators."},
         {
@@ -155,6 +161,8 @@ app: FastAPI = FastAPI(
 )
 
 app.add_middleware(AuthentikAuthMiddleware, settings=_AUTH_SETTINGS)
+# Added last so it is outermost and also covers the 403 pages auth returns.
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 @app.exception_handler(StarletteHTTPException)

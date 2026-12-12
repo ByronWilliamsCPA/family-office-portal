@@ -556,3 +556,23 @@ async def test_lifespan_sets_the_flag_when_the_scheduler_is_disabled(
             assert not scheduler.shutdown_requested()
         build.assert_not_called()
     assert scheduler.shutdown_requested()
+
+
+def test_stored_refresh_error_names_no_upstream_url(
+    initialized_db: Path, sleeps: list[float]
+) -> None:
+    """The error shown to admins has the status but not the backend's address."""
+    del sleeps
+    client = _client(_response(500, {"detail": "boom"}))
+    _run(scheduler.refresh_entities, client)
+    status, message = _last_log(initialized_db, "llc-manager")
+    assert status == "error"
+    assert message == "HTTPStatusError: HTTP 500"
+    assert "llc-manager.test" not in str(message)
+
+
+def test_failure_message_for_a_connection_error_is_the_type_only() -> None:
+    """A connect error's text can hold a host name, so only the type is kept."""
+    exc = httpx.ConnectError("[Errno -2] cannot resolve llc-manager.internal")
+    assert scheduler.failure_message(exc) == "ConnectError"
+    assert scheduler.failure_message(KeyError("id")) == "KeyError: 'id'"

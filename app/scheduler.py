@@ -46,6 +46,7 @@ from app.config import (
     load_settings,
 )
 from app.db import connect_sync
+from app.entity_status import parse_compliance
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -336,6 +337,28 @@ def _get_json(
     return response.json()
 
 
+def failure_message(exc: Exception) -> str:
+    """Return the text stored for a failed refresh, with no backend address.
+
+    ``httpx`` error text carries the full request URL (an internal host and
+    path) and connect errors can carry a host name; admins see this text on
+    ``/admin/refresh-status``, so only the error type and an HTTP status are
+    kept for those.
+
+    Args:
+        exc (Exception): The error that stopped the refresh.
+
+    Returns:
+        str: A short message such as ``HTTPStatusError: HTTP 500``.
+    """
+    name = type(exc).__name__
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"{name}: HTTP {exc.response.status_code}"
+    if isinstance(exc, httpx.HTTPError):
+        return name
+    return f"{name}: {exc}"
+
+
 def _get_items(client: httpx.Client, url: str) -> list[dict[str, Any]]:
     """Fetch a list endpoint that returns a bare list or ``{items, total}`` pages.
 
@@ -449,7 +472,7 @@ def _refresh_once(
         KeyError,
     ) as exc:
         logger.warning("refresh_failed", service=service, error=type(exc).__name__)
-        _record(service, "error", message=f"{type(exc).__name__}: {exc}")
+        _record(service, "error", message=failure_message(exc))
         return
     fetched_at = _now()
     try:
@@ -480,21 +503,23 @@ def _write_entities(
 ) -> int:
     conn.execute("DELETE FROM entities")
     for item in items:
+        compliance = parse_compliance(item)
         active = item.get("is_active")
         status = item.get("status") or (
             None if active is None else ("active" if active else "inactive")
         )
         conn.execute(
             "INSERT INTO entities (id, name, type, state, agent, status, next_date, "
-            "fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "compliance_status, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 str(item["id"]),
                 item.get("name") or item["legal_name"],
                 item.get("type") or item.get("entity_type"),
                 item.get("state") or item.get("formation_state"),
-                item.get("agent"),
+                item.get("agent") or compliance.agent,
                 status,
-                item.get("next_date"),
+                compliance.next_date,
+                compliance.status,
                 fetched_at,
             ),
         )

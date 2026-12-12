@@ -140,11 +140,68 @@ def _entity_rows(today: date, fetched: str) -> list[tuple[Any, ...]]:
     soon = (today + timedelta(days=30)).isoformat()
     later = (today + timedelta(days=60)).isoformat()
     latest = (today + timedelta(days=90)).isoformat()
+    overdue = (today - timedelta(days=15)).isoformat()
     return [
-        (ENTITY_ID, "Example Holdings LLC", "llc", "WY", "current", soon, fetched),
-        ("ent-beta", "Example Family Trust", "trust", "NV", "current", later, fetched),
-        ("ent-person", "Example Person", "individual", None, None, None, fetched),
-        ("ent-long", LONG_ENTITY_NAME, "llc", "DE", "current", latest, fetched),
+        (
+            ENTITY_ID,
+            "Example Holdings LLC",
+            "llc",
+            "WY",
+            "current",
+            soon,
+            "due_soon",
+            fetched,
+        ),
+        (
+            "ent-beta",
+            "Example Family Trust",
+            "trust",
+            "NV",
+            "current",
+            later,
+            "due_soon",
+            fetched,
+        ),
+        (
+            "ent-person",
+            "Example Person",
+            "individual",
+            None,
+            None,
+            None,
+            "unknown",
+            fetched,
+        ),
+        (
+            "ent-long",
+            LONG_ENTITY_NAME,
+            "llc",
+            "DE",
+            "current",
+            latest,
+            "current",
+            fetched,
+        ),
+        (
+            "ent-late",
+            "Example Overdue LLC",
+            "llc",
+            "NV",
+            "current",
+            overdue,
+            "overdue",
+            fetched,
+        ),
+        (
+            "ent-odd",
+            "Example Unlabelled LLC",
+            "llc",
+            "TX",
+            "current",
+            None,
+            "suspended",
+            fetched,
+        ),
     ]
 
 
@@ -206,7 +263,7 @@ def seed_database(path: Path) -> None:
     with sqlite3.connect(path) as conn:
         conn.executemany(
             "INSERT INTO entities (id, name, type, state, status, next_date, "
-            "fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "compliance_status, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             _entity_rows(today, fetched),
         )
         conn.executemany(

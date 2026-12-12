@@ -2,6 +2,7 @@
 {% from "partials/freshness.html" import freshness %}
 {% from "partials/as_of.html" import as_of_note %}
 {% from "partials/not_connected.html" import not_connected %}
+{% from "partials/status_label.html" import status_label %}
 {% from "partials/balance_breakdown.html" import held, trend, sources, chart_scripts %}
 {% block title %}Home - Family Office{% endblock %}
 {% block content %}
@@ -32,7 +33,7 @@
     {% elif upcoming %}
     <ul>
       {% for entity in upcoming %}
-      <li><a class="inline-block py-2 text-blue-800 underline" href="/entities/{{ entity['id'] }}">{{ entity['name'] }}</a>: {{ entity['next_date'] | friendly_date }}</li>
+      <li><a class="inline-block py-2 text-blue-800 underline" href="/entities/{{ entity['id'] }}">{{ entity['name'] }}</a>: {{ entity['next_date'] | friendly_date }}{% if entity['status_label'] %} {{ status_label(entity['status_label']) }}{% endif %}</li>
       {% endfor %}
     </ul>
     {% else %}

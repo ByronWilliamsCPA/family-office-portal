@@ -472,6 +472,32 @@ def _is_admin_path(route_path: str) -> bool:
     return route_path == ADMIN_PATH or route_path.startswith(ADMIN_PATH + "/")
 
 
+_LOG_PATH_LIMIT = 200
+
+
+def _loggable(path: str) -> str:
+    """Return ``path`` safe for a log line: escaped and cut short.
+
+    A request path is chosen by the caller and arrives percent-decoded, so it
+    can hold an ESC byte or a line break that would forge or hide log lines.
+
+    Args:
+        path (str): Decoded request path.
+
+    Returns:
+        str: Printable ASCII text of at most ``_LOG_PATH_LIMIT`` characters.
+    """
+    return (
+        path.encode("ascii", "backslashreplace")
+        .decode("ascii")
+        .translate(_CONTROL_ESCAPES)[:_LOG_PATH_LIMIT]
+    )
+
+
+# Control characters (including DEL) shown as ``\xNN`` instead of raw bytes.
+_CONTROL_ESCAPES = {code: f"\\x{code:02x}" for code in (*range(0x20), 0x7F)}
+
+
 class AuthentikAuthMiddleware:
     """Fail-closed ASGI middleware enforcing Authentik identity on every request.
 
@@ -526,13 +552,13 @@ class AuthentikAuthMiddleware:
         try:
             principal = authenticate(token, settings=self.settings)
         except AuthError as exc:
-            logger.info("auth_denied", path=path, reason=exc.reason)
+            logger.info("auth_denied", path=_loggable(path), reason=exc.reason)
             await _denied()(scope, receive, send)
             return
         if _is_admin_path(path) and not principal.is_admin:
             logger.info(
                 "auth_denied",
-                path=path,
+                path=_loggable(path),
                 reason="admin_required",
                 user=principal.username,
             )
