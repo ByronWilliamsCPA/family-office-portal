@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, status
 from fastapi.responses import HTMLResponse
 from starlette.responses import (
     Response,  # noqa: TC002  # FastAPI reads return annotations at runtime
@@ -19,6 +19,7 @@ from app.models import (
     RefreshTriggerRequest,
     RefreshTriggerResponse,
 )
+from app.origin import refuse_cross_origin
 from app.scheduler import TRIGGERS
 from app.templating import render
 
@@ -71,9 +72,13 @@ async def refresh_status() -> RefreshStatusResponse:
 
 @router.post(
     "/refresh/{service}",
+    dependencies=[Depends(refuse_cross_origin)],
     summary="Trigger a manual refresh",
     status_code=status.HTTP_202_ACCEPTED,
-    responses={422: {"description": "Validation error"}},
+    responses={
+        403: {"description": "Cross-site post"},
+        422: {"description": "Validation error"},
+    },
 )
 async def trigger_refresh(
     service: Literal["entities", "holdings", "positions", "documents"],

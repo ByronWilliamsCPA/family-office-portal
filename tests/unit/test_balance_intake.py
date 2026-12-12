@@ -477,7 +477,7 @@ BAD_ROWS: list[tuple[str, dict[str, Any]]] = [
             "account_id": "xero:b",
             "source": "xero_bank",
             "category": "Cash",
-            "reconciled_through": "2026-12-31",
+            "reconciled_through": "2026-09-27",
         },
     ),
 ]

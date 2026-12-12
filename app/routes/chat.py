@@ -51,7 +51,6 @@ body limit is not lower than this one, or users get a proxy error page.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 import structlog
 from fastapi import APIRouter, HTTPException, Request, status
@@ -75,6 +74,7 @@ from app.chat.service import (
     check_question,
 )
 from app.chat.settings import load_chat_settings
+from app.origin import is_cross_origin
 from app.retrieval.search import build_search_service
 from app.routes._context import home_context, include_confidential, is_admin
 from app.templating import render, templates
@@ -90,8 +90,6 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 
 MSG_ONE_PICTURE = "Please attach one picture at most."
 MSG_PICTURE_TOO_LARGE = "The picture is too large. Please use one under 10 MB."
-# ``same-site`` is refused: a sibling subdomain is not this page.
-_SAME_ORIGIN = frozenset({"same-origin", "none"})
 _MAX_FORM_FILES = 2
 _MAX_FORM_FIELDS = 8
 # One picture, plus room for the question and the multipart framing.
@@ -146,26 +144,6 @@ def _capped(request: Request) -> Request:
 def _declared_too_large(request: Request) -> bool:
     declared = request.headers.get("content-length", "")
     return declared.isdigit() and int(declared) > MAX_BODY_BYTES
-
-
-def _cross_origin(request: Request) -> bool:
-    """Say whether the post looks like it came from another site.
-
-    Args:
-        request (Request): Current request.
-
-    Returns:
-        bool: True when Fetch Metadata says anything but same-origin or
-        none; when that header is absent, True when an ``Origin`` header names
-        a different host.
-    """
-    fetch_site = request.headers.get("sec-fetch-site")
-    if fetch_site is not None:
-        return fetch_site not in _SAME_ORIGIN
-    origin = request.headers.get("origin")
-    if origin is None:
-        return False
-    return urlsplit(origin).netloc != request.headers.get("host", "")
 
 
 async def _image_bytes(form: FormData) -> bytes | str | None:
@@ -364,7 +342,7 @@ async def ask(request: Request) -> Response:
     """
     if not load_chat_settings().allows(is_admin=is_admin(request)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
-    if _cross_origin(request):
+    if is_cross_origin(request):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
     if _declared_too_large(request):
         raise HTTPException(status_code=_TOO_LARGE)

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Annotated, Literal
 from uuid import UUID
 
@@ -24,6 +24,8 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
+from app.config import local_today
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -176,6 +178,47 @@ def _parse_date(value: str) -> str:
     return value
 
 
+# A delivery may carry tomorrow's date: a collector in an earlier time zone
+# than ``DISPLAY_TIMEZONE`` can already be on the next day.
+_FUTURE_SLACK_DAYS = 1
+
+
+def _today() -> date:
+    """Return today in the display zone, or in UTC when settings do not load.
+
+    The portal cannot start without its settings, so the fallback only serves
+    code that builds a model without them, such as a unit test.
+
+    Returns:
+        date: Local calendar date.
+    """
+    try:
+        return local_today()
+    except ValueError:  # pydantic's ValidationError: required settings unset
+        return datetime.now(timezone.utc).date()
+
+
+def _not_in_the_future(value: str) -> str:
+    """Refuse a date later than tomorrow in the display time zone.
+
+    A far-future ``as_of`` would sort as the newest balance and hide every real
+    delivery after it.
+
+    Args:
+        value (str): A valid ``YYYY-MM-DD`` date.
+
+    Returns:
+        str: The same text.
+
+    Raises:
+        ValueError: If the date is more than one day ahead of local today.
+    """
+    if date.fromisoformat(value) > _today() + timedelta(days=_FUTURE_SLACK_DAYS):
+        msg = "is in the future"
+        raise ValueError(msg)
+    return value
+
+
 class BalanceRow(BaseModel):
     """One account balance in a delivery.
 
@@ -296,7 +339,9 @@ class BalanceRow(BaseModel):
         Returns:
             str | None: The same value.
         """
-        return None if value is None else _parse_date(value)
+        if value is None:
+            return None
+        return _not_in_the_future(_parse_date(value))
 
     @model_validator(mode="after")
     def _check_reconciled_through(self) -> BalanceRow:
