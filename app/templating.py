@@ -101,9 +101,35 @@ def entity_url(entity_id: str) -> str:
     return f"/entities/{quote(entity_id, safe='')}"
 
 
+_TYPE_LABELS: dict[str, str] = {
+    "llc": "LLC",
+    "s_corporation": "S corporation",
+    "non_profit": "Non-profit",
+}
+
+
+def entity_type_label(value: str | None) -> str:
+    """Return an entity type in plain English.
+
+    A type llc-manager adds later still reads as words: underscores become
+    spaces and the first letter is capitalised.
+
+    Args:
+        value (str | None): Type word as cached, such as ``s_corporation``.
+
+    Returns:
+        str: Text for people, or an empty string when there is no type.
+    """
+    word = (value or "").strip().lower()
+    if not word:
+        return ""
+    return _TYPE_LABELS.get(word) or word.replace("_", " ").capitalize()
+
+
 templates.env.filters["friendly_time"] = friendly_time
 templates.env.filters["friendly_date"] = friendly_date
 templates.env.filters["money"] = money
+templates.env.filters["entity_type"] = entity_type_label
 templates.env.filters["document_url"] = document_url
 templates.env.filters["entity_url"] = entity_url
 templates.env.filters["amount"] = format_amount
