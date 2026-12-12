@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from enum import StrEnum
+from enum import Enum
 from typing import Any, cast
 
 from app.config import local_today
@@ -51,7 +51,7 @@ GARBLED_STATUS = "unrecognised"
 DUE_SOON_DAYS = 60
 
 
-class State(StrEnum):
+class State(str, Enum):  # noqa: UP042  # StrEnum needs Python 3.11; the minimum is 3.10
     """The states a status label can be in; templates choose colours by these."""
 
     CURRENT = "current"
