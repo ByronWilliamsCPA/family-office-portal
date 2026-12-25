@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, status
@@ -23,7 +22,13 @@ from app.models import (
     ServiceState,
 )
 from app.origin import refuse_cross_origin
-from app.scheduler import TRIGGERS, next_run_times, scheduler_is_running
+from app.scheduler import (
+    SERVICES,
+    TRIGGERS,
+    ServiceSpec,
+    next_run_times,
+    scheduler_is_running,
+)
 from app.templating import render
 
 if TYPE_CHECKING:
@@ -31,40 +36,12 @@ if TYPE_CHECKING:
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
-
-@dataclass(frozen=True)
-class _Service:
-    """One thing that writes to the refresh log.
-
-    Attributes:
-        name (str): Its name in ``refresh_log``.
-        job (str | None): Scheduled job that runs it, if any.
-        backend (str | None): Backend settings key it needs, if any.
-        dataset (str | None): Cached dataset whose age judges it, if any.
-    """
-
-    name: str
-    job: str | None = None
-    backend: str | None = None
-    dataset: str | None = None
-
-
-# Every known service, in the order listed. Balances are delivered to the
-# portal rather than fetched, and the daily snapshot fills no dataset.
-_SERVICES: tuple[_Service, ...] = (
-    _Service("llc-manager", "refresh_entities", "llc_manager", "entities"),
-    _Service("llc-manager-documents", "refresh_documents", "llc_manager", "documents"),
-    _Service("pp-security-master", "refresh_holdings", "pp_security", "holdings"),
-    _Service("xero_crypto", "refresh_positions", "xero_crypto", "positions"),
-    _Service("balances", dataset="balances"),
-    _Service("balances-daily", "snapshot_balances_daily"),
-)
 # The snapshot runs once a day, so one missed day is allowed before it counts
 # as stale.
 _SNAPSHOT_STALE_HOURS = 48
 
 
-def _is_connected(service: _Service, settings: Settings) -> bool:
+def _is_connected(service: ServiceSpec, settings: Settings) -> bool:
     if service.backend is not None:
         return settings.is_connected(service.backend)
     if service.name == "balances":
@@ -73,12 +50,12 @@ def _is_connected(service: _Service, settings: Settings) -> bool:
 
 
 async def _entry(
-    service: _Service, runs: list[aiosqlite.Row], settings: Settings
+    service: ServiceSpec, runs: list[aiosqlite.Row], settings: Settings
 ) -> RefreshLogEntry:
     """Summarize one service from its newest success and error rows.
 
     Args:
-        service (_Service): The service.
+        service (ServiceSpec): The service.
         runs (list[aiosqlite.Row]): Its newest success and newest error.
         settings (Settings): Current settings, to tell whether it is connected.
 
@@ -88,10 +65,9 @@ async def _entry(
     success = next((r for r in runs if r["status"] == "success"), None)
     error = next((r for r in runs if r["status"] == "error"), None)
     newest = max(runs, key=lambda r: int(r["id"]), default=None)
-    if service.dataset is not None:
-        stale = await cache.is_stale(
-            service.dataset, cache.STALENESS_HOURS[service.dataset]
-        )
+    if service.datasets:
+        dataset = service.datasets[0]
+        stale = await cache.is_stale(dataset, cache.STALENESS_HOURS[dataset])
     else:
         stale = cache.is_older_than(
             cache.parse_timestamp_or_none(success["ran_at"]) if success else None,
@@ -152,7 +128,7 @@ async def refresh_status(request: Request) -> RefreshStatusResponse:
     running = scheduler is not None and scheduler_is_running(scheduler)
     upcoming = next_run_times(scheduler) if scheduler is not None and running else {}
     entries: list[RefreshLogEntry] = []
-    for service in _SERVICES:
+    for service in SERVICES:
         entry = await _entry(service, runs.get(service.name, []), settings)
         next_run = upcoming.get(service.job) if service.job else None
         entry.next_run_at = next_run.isoformat() if next_run else None

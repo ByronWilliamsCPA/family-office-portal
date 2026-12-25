@@ -1029,6 +1029,7 @@ def test_build_scheduler_keeps_the_existing_jobs() -> None:
         "snapshot_balances_daily",
         "refresh_holdings",
         "refresh_positions",
+        "check_stale_data",
     }
     assert jobs["refresh_entities"].trigger.interval == timedelta(hours=4)
     assert jobs["refresh_documents"].trigger.interval == timedelta(hours=12)

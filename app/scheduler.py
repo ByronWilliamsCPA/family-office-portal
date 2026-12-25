@@ -11,7 +11,8 @@ than a blank screen (ADR-003).
 Account balances are not pulled: the intake route delivers them and calls
 ``store_balance_delivery`` here, so its write shares ``_WRITE_LOCK`` with the
 jobs. ``snapshot_balances_daily`` copies stored balances into the daily
-history and calls no backend.
+history, ``check_stale_data`` warns about data that stopped updating, and
+neither calls a backend.
 
 #ASSUME: external resources: backends may be down or return 5xx at any time
 (pp-security-master is alpha). #VERIFY: every job catches transport, HTTP,
@@ -20,13 +21,15 @@ and payload errors and records ``status='error'`` instead of raising.
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
 from decimal import Decimal, InvalidOperation
 from enum import Enum
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import httpx
 import structlog
@@ -46,7 +49,7 @@ from apscheduler.triggers.interval import (  # pyright: ignore[reportMissingType
     IntervalTrigger,
 )
 
-from app import balances
+from app import balances, cache
 from app.config import (
     BackendConfigError,
     BackendConnection,
@@ -152,14 +155,22 @@ EARLY_RETRY_DELAYS_SECONDS: tuple[int, ...] = (300, 900)
 # Retry jobs are one-off jobs with their own ids, ``<job>:retry<n>``.
 _RETRY_ID_MARK = ":retry"
 
-# Refresh cadences in hours. Each is shorter than the staleness threshold in
-# ``app.cache.STALENESS_HOURS`` so one missed run does not mark data stale.
+# Job cadences in hours. Each refresh is shorter than the staleness threshold
+# in ``app.cache.STALENESS_HOURS`` so one missed run does not mark data stale.
 JOB_INTERVAL_HOURS: dict[str, int] = {
     "refresh_entities": 4,
     "refresh_holdings": 2,
     "refresh_positions": 2,
     "refresh_documents": 12,
+    "check_stale_data": 1,
 }
+# A stale subject is warned about once in this long, and the first check waits
+# so that the start-up refreshes have had their chance.
+STALE_WARNING_REPEAT = timedelta(hours=24)
+STALE_CHECK_DELAY = timedelta(minutes=10)
+# How long refresh log rows are kept. Each service's newest success and newest
+# error stay however old, so the admin status never forgets them.
+REFRESH_LOG_KEEP = timedelta(days=180)
 
 # ``snapshot_balances_daily`` is not a refresh: it copies the balances already
 # stored into the durable daily history. It runs once at startup and then
@@ -201,12 +212,47 @@ _SERVICE_LOCKS: dict[str, threading.Lock] = {}
 _SERVICE_LOCKS_GUARD = threading.Lock()
 
 
-# The cached datasets each refresh service fills.
-SERVICE_DATASETS: dict[str, tuple[str, ...]] = {
-    "llc-manager": ("entities",),
-    "pp-security-master": ("holdings", "performance"),
-    "xero_crypto": ("positions",),
-    "llc-manager-documents": ("documents",),
+_BALANCES_SERVICE = "balances"
+_BALANCES_DAILY_SERVICE = "balances-daily"
+
+
+@dataclass(frozen=True)
+class ServiceSpec:
+    """One thing that writes to ``refresh_log``.
+
+    Attributes:
+        name (str): Its name in ``refresh_log``.
+        job (str | None): Scheduled job that runs it, if any.
+        backend (str | None): Backend settings key it fetches from, if any.
+        datasets (tuple[str, ...]): Cached datasets it fills.
+    """
+
+    name: str
+    job: str | None = None
+    backend: str | None = None
+    datasets: tuple[str, ...] = ()
+
+
+# Every known service, in the order the admin status lists them. Balances are
+# delivered to the portal rather than fetched, and the daily snapshot fills no
+# dataset of its own.
+SERVICES: tuple[ServiceSpec, ...] = (
+    ServiceSpec("llc-manager", "refresh_entities", "llc_manager", ("entities",)),
+    ServiceSpec(
+        "llc-manager-documents", "refresh_documents", "llc_manager", ("documents",)
+    ),
+    ServiceSpec(
+        "pp-security-master",
+        "refresh_holdings",
+        "pp_security",
+        ("holdings", "performance"),
+    ),
+    ServiceSpec("xero_crypto", "refresh_positions", "xero_crypto", ("positions",)),
+    ServiceSpec(_BALANCES_SERVICE, datasets=("balances",)),
+    ServiceSpec(_BALANCES_DAILY_SERVICE, "snapshot_balances_daily"),
+)
+_SERVICE_DATASETS: dict[str, tuple[str, ...]] = {
+    spec.name: spec.datasets for spec in SERVICES
 }
 
 
@@ -709,7 +755,7 @@ def _refresh_once(
                         "INSERT INTO dataset_refresh (dataset, refreshed_at) "
                         "VALUES (?, ?) ON CONFLICT (dataset) DO UPDATE SET "
                         "refreshed_at = excluded.refreshed_at",
-                        [(name, fetched_at) for name in SERVICE_DATASETS[service]],
+                        [(name, fetched_at) for name in _SERVICE_DATASETS[service]],
                     )
             finally:
                 conn.close()
@@ -1148,9 +1194,6 @@ def refresh_documents() -> RefreshOutcome:
 # Account balances: intake writes and the daily history snapshot
 # --------------------------------------------------------------------------- #
 
-_BALANCES_SERVICE = "balances"
-_BALANCES_DAILY_SERVICE = "balances-daily"
-
 
 def store_balance_delivery(delivery: BalanceDelivery) -> list[str]:
     """Store a validated balance delivery and today's snapshot in one transaction.
@@ -1197,8 +1240,32 @@ def store_balance_delivery(delivery: BalanceDelivery) -> list[str]:
     return providers
 
 
+def _prune_refresh_log() -> None:
+    """Delete old refresh log rows, keeping each service's newest of each kind."""
+    cutoff = (datetime.now(timezone.utc) - REFRESH_LOG_KEEP).isoformat()
+    try:
+        with _WRITE_LOCK:
+            conn = connect_sync(load_settings().sqlite_path)
+            try:
+                with conn:
+                    removed = conn.execute(
+                        "DELETE FROM refresh_log WHERE ran_at < ? AND id NOT IN "
+                        "(SELECT MAX(id) FROM refresh_log GROUP BY service, status)",
+                        (cutoff,),
+                    ).rowcount
+            finally:
+                conn.close()
+    except sqlite3.Error as exc:
+        logger.warning("refresh_log_prune_failed", error=type(exc).__name__)
+        return
+    if removed > 0:
+        logger.info("refresh_log_pruned", rows=removed)
+
+
 def snapshot_balances_daily() -> None:
     """Copy today's stored balances into the durable daily history.
+
+    Also trims the refresh log, which is the other daily chore.
 
     Runs once at startup and then daily at ``DAILY_SNAPSHOT_TIME`` local. A
     database error is recorded in ``refresh_log`` (error class only) and not
@@ -1211,6 +1278,7 @@ def snapshot_balances_daily() -> None:
         logger.info("refresh_skipped_already_running", service=_BALANCES_DAILY_SERVICE)
         return
     try:
+        _prune_refresh_log()
         started = _monotonic()
         today = balances.local_today().isoformat()
         try:
@@ -1241,8 +1309,124 @@ def snapshot_balances_daily() -> None:
         lock.release()
 
 
+# --------------------------------------------------------------------------- #
+# Stale data warnings
+# --------------------------------------------------------------------------- #
+
+
+class _Stale(NamedTuple):
+    """One dataset, or one balance provider, that is out of date."""
+
+    dataset: str
+    provider: str | None
+    updated: datetime | None
+
+    @property
+    def subject(self) -> str:
+        """The key its warnings are counted under."""
+        if self.provider is None:
+            return self.dataset
+        return f"{self.dataset}:{self.provider}"
+
+
+async def _find_stale_data(settings: Settings) -> list[_Stale]:
+    """List what is out of date among the feeds this deployment has.
+
+    Args:
+        settings (Settings): Tells which backends and intake are connected.
+
+    Returns:
+        list[_Stale]: Stale datasets of connected backends, then stale balance
+        providers, or all of balances when none has ever been delivered.
+    """
+    found: list[_Stale] = []
+    for service in SERVICES:
+        if service.backend is None or not settings.is_connected(service.backend):
+            continue
+        dataset = service.datasets[0]
+        updated = await cache.last_fetched_at(dataset)
+        if cache.is_older_than(updated, cache.STALENESS_HOURS[dataset]):
+            found.append(_Stale(dataset, None, updated))
+    providers = await cache.get_balance_provider_times()
+    if not providers and settings.balance_intake_enabled():
+        found.append(_Stale(_BALANCES_SERVICE, None, None))
+    found.extend(
+        _Stale(_BALANCES_SERVICE, provider, delivered)
+        for provider, delivered in providers.items()
+        if cache.is_older_than(delivered, cache.STALENESS_HOURS["balances"])
+    )
+    return found
+
+
+def _claim_warnings(path: str, stale: list[_Stale], now: datetime) -> list[_Stale]:
+    """Return the stale subjects due a warning, recording that they get one.
+
+    The record is kept in the database so a restart does not repeat warnings.
+    A record dated after ``now`` (the clock was set back) is ignored.
+
+    Args:
+        path (str): SQLite database file path.
+        stale (list[_Stale]): Everything found stale.
+        now (datetime): Time of this check.
+
+    Returns:
+        list[_Stale]: Those not warned about within ``STALE_WARNING_REPEAT``.
+    """
+    due: list[_Stale] = []
+    with _WRITE_LOCK:
+        conn = connect_sync(path)
+        try:
+            with conn:
+                for item in stale:
+                    row = conn.execute(
+                        "SELECT warned_at FROM stale_warnings WHERE subject = ?",
+                        (item.subject,),
+                    ).fetchone()
+                    if row is not None:
+                        since = now - datetime.fromisoformat(row["warned_at"])
+                        if timedelta(0) <= since < STALE_WARNING_REPEAT:
+                            continue
+                    conn.execute(
+                        "INSERT INTO stale_warnings (subject, warned_at) "
+                        "VALUES (?, ?) ON CONFLICT (subject) DO UPDATE SET "
+                        "warned_at = excluded.warned_at",
+                        (item.subject, now.isoformat()),
+                    )
+                    due.append(item)
+        finally:
+            conn.close()
+    return due
+
+
+def check_stale_data() -> None:
+    """Warn about data that stopped updating, at most daily for each subject.
+
+    Without this only the family's tablets show that a feed or the balance
+    collector stopped. Names and ages are logged, never a value.
+    """
+    settings = load_settings()
+    now = datetime.now(timezone.utc)
+    stale = asyncio.run(_find_stale_data(settings))
+    try:
+        due = _claim_warnings(settings.sqlite_path, stale, now)
+    except sqlite3.Error as exc:
+        # A full disk may be why the data is stale; saying it again next hour
+        # is better than saying nothing.
+        logger.warning("stale_record_failed", error=type(exc).__name__)
+        due = stale
+    for item in due:
+        age = (
+            None
+            if item.updated is None
+            else int((now - item.updated).total_seconds() // 3600)
+        )
+        provider = {} if item.provider is None else {"provider": item.provider}
+        logger.warning("data_stale", dataset=item.dataset, age_hours=age, **provider)
+
+
 # Scheduled jobs. Every job except ``snapshot_balances_daily`` runs on the
-# interval in ``JOB_INTERVAL_HOURS``; each job also runs once at startup.
+# interval in ``JOB_INTERVAL_HOURS``; each job also runs once at startup,
+# ``check_stale_data`` after ``STALE_CHECK_DELAY``.
 # Account balances arrive through the intake endpoint instead of a pull.
 # #ASSUME: external resources: pp-security-master is alpha, so its contract
 # (``/api/v1/portfolio/summary``) can change and its 500 responses are
@@ -1259,6 +1443,7 @@ JOBS: dict[str, Callable[[], object]] = {
     "refresh_positions": refresh_positions,
     "refresh_documents": refresh_documents,
     "snapshot_balances_daily": snapshot_balances_daily,
+    "check_stale_data": check_stale_data,
 }
 
 # Admin trigger names (``POST /admin/refresh/{service}``) mapped to jobs.
@@ -1370,7 +1555,7 @@ def next_run_times(scheduler: BackgroundScheduler) -> dict[str, datetime]:
 
 
 def build_scheduler(settings: Settings | None = None) -> BackgroundScheduler:
-    """Create a scheduler with every job, each run once at startup.
+    """Create a scheduler with every job, each run once around startup.
 
     Args:
         settings (Settings | None): Settings that name the display zone used
@@ -1384,11 +1569,12 @@ def build_scheduler(settings: Settings | None = None) -> BackgroundScheduler:
     scheduler = BackgroundScheduler(timezone="UTC")
     start = datetime.now(timezone.utc)
     for name, job in JOBS.items():
+        delay = STALE_CHECK_DELAY if name == "check_stale_data" else timedelta(0)
         scheduler.add_job(  # pyright: ignore[reportUnknownMemberType]
             job,
             _trigger(name, zone),
             id=name,
-            next_run_time=start,
+            next_run_time=start + delay,
             max_instances=1,
             coalesce=True,
             misfire_grace_time=MISFIRE_GRACE_SECONDS,
