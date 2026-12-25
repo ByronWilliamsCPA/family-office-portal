@@ -47,8 +47,8 @@ Bulk embedding uses the same CPU as the query embeddings behind search and would
 compete with page requests. The web process never indexes. Run each command from
 the portal image as its own short-lived process, off hours, one at a time. The
 reasoning is in
-[ADR-006](architecture/adr/adr-006-document-indexer.md) (indexer and tax-law
-amendment) and [ADR-008](architecture/adr/adr-008-document-search.md) (search).
+[ADR-006](../architecture/adr/adr-006-document-indexer.md) (indexer and tax-law
+amendment) and [ADR-008](../architecture/adr/adr-008-document-search.md) (search).
 
 ### One worker, and why
 
@@ -58,7 +58,7 @@ Run exactly one `uvicorn` worker. Four things are per process:
 - Every SQLite write goes through one in-process lock, so a second process would
   mean a second writer (see "Backups" and "Troubleshooting").
 - The question panel allows two model calls at a time, counted per process, so N
-  workers would allow 2N calls ([ADR-009](architecture/adr/adr-009-chat-live-model-call.md)).
+  workers would allow 2N calls ([ADR-009](../architecture/adr/adr-009-chat-live-model-call.md)).
 - In-memory state in general is not shared between processes.
 
 The `Dockerfile` already sets this. Its `CMD` is:
@@ -80,7 +80,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 \
 ```
 
 The portal must be reachable only through the proxy with Authentik forward auth in
-front of it ([ADR-005](architecture/adr/adr-005-authentication-authentik-forward-auth.md)).
+front of it ([ADR-005](../architecture/adr/adr-005-authentication-authentik-forward-auth.md)).
 
 ## Start-up checks
 
@@ -460,7 +460,7 @@ In your own commands and notes, write the key as `<intake-key>`. To rotate it, s
 
 The panel on Home answers questions about documents and balances. Each question makes
 two live calls while the request is open: a document search, then the chat model
-([ADR-009](architecture/adr/adr-009-chat-live-model-call.md)). It works only when all
+([ADR-009](../architecture/adr/adr-009-chat-live-model-call.md)). It works only when all
 of this is in place:
 
 1. The chat model: `LLM_BASE_URL` and `LLM_API_KEY` set (and optionally `LLM_MODEL`,
@@ -530,7 +530,7 @@ What counts:
 - A question not finished after five minutes is treated as abandoned, so a hung
   upload cannot lock a person out.
 
-Limits of the design ([ADR-009](architecture/adr/adr-009-chat-live-model-call.md)):
+Limits of the design ([ADR-009](../architecture/adr/adr-009-chat-live-model-call.md)):
 
 - The counters are in memory, so a restart resets every quota. The model timeout and
   the two-call cap still bound the load across a restart.
@@ -592,7 +592,7 @@ If you recreate the provider rather than rotate its secret, it also gets a new c
 ID, so update `AUTHENTIK_AUDIENCE` in the same step. Keep the provider
 single-application: because the secret is shared with the provider, no other
 application may use it. Details are in
-[ADR-005](architecture/adr/adr-005-authentication-authentik-forward-auth.md) and
+[ADR-005](../architecture/adr/adr-005-authentication-authentik-forward-auth.md) and
 `SECURITY.md`.
 
 ### Rotating `BALANCE_INTAKE_API_KEY`

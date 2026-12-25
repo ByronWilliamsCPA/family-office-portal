@@ -3,8 +3,8 @@
 **Note (2026-09-28)**: Documents now come from llc-manager. Where this document
 says otherwise, `CLAUDE.md` takes precedence.
 
-> **Status**: Draft
-> **Version**: 1.3 | **Updated**: 2026-10-05
+> **Status**: Active; describes the code as of the date below
+> **Version**: 1.4 | **Updated**: 2026-12-25
 
 ## TL;DR
 
@@ -25,9 +25,10 @@ process never indexes.
 - **Package Manager**: UV
 - **Web Framework**: FastAPI (with Starlette's `Jinja2Templates` for server-side rendering)
 - **Template Engine**: Jinja2 (partials for HTMX responses; full pages for initial loads)
-- **CSS**: Tailwind CSS v3 (compiled at build time via `tailwindcss` CLI; no Node.js runtime)
+- **CSS**: Tailwind CSS v4 (compiled at build time by the standalone `tailwindcss` CLI; the
+  Dockerfile pins the version; no Node.js runtime)
 - **Partial Updates**: HTMX v2 (loaded as a static asset, no npm)
-- **Charts**: Chart.js v4 (vendored static asset; used in Finances and Portfolio sections)
+- **Charts**: Chart.js v4 (vendored static asset; draws the balance trend on Home and Finances)
 - **Task Scheduler**: APScheduler v3 (in-process; scheduled refresh jobs per backend)
 
 ### Code Quality
@@ -75,19 +76,22 @@ Server-rendered monolith with a background refresh scheduler. See [ADR-001](../a
   │  │  (validates JWT, sets role)│   │
   │  ├────────────────────────────┤   │
   │  │  Route Handlers            │   │
-  │  │  /  /documents /finances   │   │
-  │  │  /portfolio  /entities     │   │
+  │  │  /  /documents /finances   │   │ ◄── POST /api/v1/balances
+  │  │  /portfolio  /entities     │   │     (collector, internal route)
   │  ├────────────────────────────┤   │
   │  │  Jinja2 Templates          │   │
   │  │  (full pages + partials)   │   │
   │  └──────────┬─────────────────┘   │
   └─────────────┼─────────────────────┘
-                │ aiosqlite reads
+                │ aiosqlite reads (the balance intake also writes)
                 ▼
   ┌─────────────────────────────────────┐
   │           SQLite Cache              │
-  │  entities | holdings | positions    │
-  │  documents | refresh_log            │
+  │  entities | documents | positions   │
+  │  holdings | performance             │
+  │  account_balances | balances_daily  │
+  │  refresh_log | dataset_refresh      │
+  │  stale_warnings                     │
   └─────────────────────────────────────┘
                 ▲
                 │ APScheduler refresh jobs (HTTP calls)
@@ -113,81 +117,125 @@ Server-rendered monolith with a background refresh scheduler. See [ADR-001](../a
   (read-only mount)                                         (tax-law)
 ```
 
+Three kinds of request reach another service while a person waits; everything else
+reads SQLite only. Document preview and download stream the file from llc-manager
+(ADR-007). Search inside documents and the question panel call the embedding service
+and Qdrant (ADR-008). The question panel then calls the chat model (ADR-009).
+
 ### Component Responsibilities
 
 | Component | Purpose | Key Functions |
 | --- | --- | --- |
 | Authentik JWT Middleware | Auth enforcement and role extraction | `AuthentikAuthMiddleware`, `authenticate`, `validate_authentik_jwt`, `role_from_groups` |
-| Route Handlers | Map URL paths to template contexts | `home_route`, `documents_route`, `finances_route`, `portfolio_route`, `entities_route` |
-| Cache Reader | Async SQLite reads for template context | `get_entities`, `get_holdings`, `get_positions`, `get_documents` |
-| Refresh Scheduler | Periodic HTTP calls to backends; writes to SQLite | `refresh_entities`, `refresh_holdings`, `refresh_positions`, `refresh_documents` |
-| Staleness Checker | Compare `fetched_at` to threshold; set display flag | `is_stale(dataset, threshold_hours)` |
+| Route Handlers | Map URL paths to template contexts | one module per section in `app/routes/`, plus `balances`, `chat` and `admin` |
+| Cache Reader | Async SQLite reads for template context | `get_entities`, `get_holdings`, `get_positions`, `get_documents`, `get_balance_totals_by_category` |
+| Refresh Scheduler | Periodic HTTP calls to backends; writes to SQLite | `refresh_entities`, `refresh_holdings`, `refresh_positions`, `refresh_documents`, `snapshot_balances_daily`, `check_stale_data` |
+| Staleness Checker | Compare the last update to a threshold; set the display flag | `is_stale(dataset, threshold_hours)` |
 | Jinja2 Templates | Render HTML pages and HTMX partials | `templates/` directory |
+| Balance Intake | Store delivered account balances and the daily history | `app/routes/balances.py`, `app/balances.py` |
+| Document File Proxy | Check visibility, then stream one file from llc-manager | `app/document_files.py` |
+| Document Search | Search what documents say | `app/retrieval/search.py`, `app/document_search.py` |
+| Question Panel | Answer a question with a live model call | `app/chat/` |
+| Backup Command | Checked, rotated copies of the database | `python -m app.backup <dir>` |
 
 ## 3. Data Model
 
 ### Cache Tables (SQLite)
 
+The tables as a new database has them after all migrations. `app/db.py` is the
+source: the base schema plus `MIGRATIONS`, tracked in `PRAGMA user_version`. A
+database that exists and needs a migration is first copied to
+`<path>.before-upgrade-from-v<N>`.
+
 ```sql
 -- Entities from llc-manager
 CREATE TABLE entities (
-    id          TEXT PRIMARY KEY,          -- llc-manager entity UUID
+    id          TEXT PRIMARY KEY,          -- llc-manager entity id
     name        TEXT NOT NULL,
-    type        TEXT NOT NULL,             -- 'LLC' | 'Trust'
-    state       TEXT NOT NULL,
+    type        TEXT,                      -- llc-manager `entity_type`, as sent
+    state       TEXT,
     agent       TEXT,
-    status      TEXT NOT NULL,             -- active or inactive (llc-manager `is_active`)
+    status      TEXT,                      -- 'active' or 'inactive' (from `is_active`)
     next_date   TEXT,                      -- ISO8601 date; `compliance.next_due_date`
-    compliance_status TEXT,                -- migration 3: llc-manager `compliance.status`
-                                           -- word as sent (lower case); NULL when no
-                                           -- compliance summary was sent
-    fetched_at  TEXT NOT NULL              -- ISO8601 datetime
+    fetched_at  TEXT NOT NULL,             -- ISO8601 datetime
+    compliance_status TEXT                 -- `compliance.status` as sent, lower case;
+                                           -- NULL when no summary was sent
 );
 
 -- Holdings from pp-security-master (investment portfolio)
 CREATE TABLE holdings (
     id              TEXT PRIMARY KEY,
-    security_name   TEXT NOT NULL,         -- plain English name, e.g. "Apple Inc."
+    security_name   TEXT NOT NULL,         -- plain English name
     sector          TEXT,
     current_value   REAL,
     allocation_pct  REAL,
-    gain_loss       REAL,
     fetched_at      TEXT NOT NULL
 );
 
--- Portfolio performance timeseries from pp-security-master
+-- Portfolio performance timeseries from pp-security-master (stored; no page
+-- shows it yet)
 CREATE TABLE performance (
-    date        TEXT NOT NULL,             -- ISO8601 date
+    date        TEXT PRIMARY KEY,          -- ISO8601 date
     total_value REAL,
-    benchmark   REAL,                     -- S&P 500 equivalent
-    fetched_at  TEXT NOT NULL,
-    PRIMARY KEY (date)
+    benchmark   REAL,
+    fetched_at  TEXT NOT NULL
 );
 
 -- Crypto positions from xero_crypto
 CREATE TABLE positions (
-    id              TEXT PRIMARY KEY,
-    asset           TEXT NOT NULL,         -- 'BTC', 'ETH', etc.
-    quantity        REAL,
-    usd_value       REAL,
-    fetched_at      TEXT NOT NULL
-);
-
--- Document metadata from the llc-manager documents endpoint
--- NOTE: actual files are NOT stored in SQLite; only metadata and proxy URL
-CREATE TABLE documents (
     id          TEXT PRIMARY KEY,
-    name        TEXT NOT NULL,
-    category    TEXT NOT NULL,             -- 'Estate Planning' | 'LLCs' | 'Trusts' |
-                                           --   'Tax Returns' | 'Insurance' |
-                                           --   'Personal records' | 'Other'
-    added_at    TEXT NOT NULL,             -- ISO8601 from source system
-    modified_at TEXT,
-    proxy_url   TEXT NOT NULL,             -- portal proxy path for download/preview
+    asset       TEXT NOT NULL,             -- 'BTC', 'ETH', etc.
+    quantity    REAL,
+    usd_value   REAL,
     fetched_at  TEXT NOT NULL
 );
 
--- Refresh job audit log
+-- Document metadata from the llc-manager documents endpoint. Files are not
+-- stored; preview and download stream them per request (ADR-007).
+CREATE TABLE documents (
+    id               TEXT PRIMARY KEY,
+    name             TEXT NOT NULL,        -- the document title
+    category         TEXT NOT NULL,        -- 'Estate Planning' | 'LLCs' | 'Trusts' |
+                                           --   'Tax Returns' | 'Insurance' |
+                                           --   'Personal records' | 'Other'
+    entity_id        TEXT,                 -- llc-manager entity id, when sent
+    document_type    TEXT,
+    document_date    TEXT,                 -- ISO8601 date
+    is_confidential  INTEGER NOT NULL DEFAULT 0, -- written 0 only for a JSON false
+    added_at         TEXT,                 -- source `created_at`
+    modified_at      TEXT,                 -- source `updated_at`
+    proxy_url        TEXT,                 -- portal preview path
+    fetched_at       TEXT NOT NULL
+);
+
+-- Current balance of each account, delivered to POST /api/v1/balances
+CREATE TABLE account_balances (
+    account_id    TEXT PRIMARY KEY,
+    account_name  TEXT NOT NULL,
+    entity_id     TEXT,                    -- owner
+    category      TEXT NOT NULL,
+    source        TEXT NOT NULL,           -- the provider feed
+    value_cents   INTEGER NOT NULL,        -- integer cents, never a float
+    as_of         TEXT NOT NULL,           -- date the balance is for
+    fetched_at    TEXT NOT NULL,           -- when it was delivered
+    currency      TEXT NOT NULL DEFAULT 'USD',
+    reconciled_through TEXT                -- bank rows only
+);
+
+-- One row per account per day. Durable history, not a cache: back it up.
+CREATE TABLE balances_daily (
+    date          TEXT NOT NULL,
+    account_id    TEXT NOT NULL,
+    entity_id     TEXT,
+    category      TEXT NOT NULL,
+    value_cents   INTEGER NOT NULL,
+    as_of         TEXT NOT NULL,
+    currency      TEXT NOT NULL DEFAULT 'USD',
+    PRIMARY KEY (date, account_id)
+);
+
+-- Refresh job audit log; rows older than 180 days are removed, keeping each
+-- service's newest success and error
 CREATE TABLE refresh_log (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     service     TEXT NOT NULL,             -- 'llc-manager' | 'llc-manager-documents' |
@@ -197,7 +245,7 @@ CREATE TABLE refresh_log (
     message     TEXT,                      -- error text on failure
     rows        INTEGER,                   -- rows written on success
     ran_at      TEXT NOT NULL,             -- ISO8601 datetime
-    duration_ms INTEGER                    -- added by migration 4
+    duration_ms INTEGER                    -- whole run, including rate-limit waits
 );
 
 -- When each pulled dataset was last refreshed, even to an empty list
@@ -215,27 +263,32 @@ CREATE TABLE stale_warnings (
 
 ### Relationships
 
-- `entities` rows link to `documents` rows via `category = 'LLCs'` or `'Trusts'`
-  filter on the entity name (soft link; not a foreign key)
-- `holdings` + `positions` are independent datasets combined in the Finances section
+- `documents.entity_id`, `account_balances.entity_id` and
+  `balances_daily.entity_id` hold the llc-manager entity id (no foreign keys). An
+  id with no cached entity shows no owner name.
+- `account_balances` feeds the totals and account lists; `positions` is the
+  separate digital currency list on Finances; `holdings` appears on Portfolio only
+  when pp-security-master is connected.
 
 ## 4. API Endpoints (Internal Portal Routes)
 
 | Method | Path | Purpose | Auth |
 | --- | --- | --- | --- |
+| GET | `/health` | Process is up | none |
+| GET | `/static/...` | Stylesheet and scripts | none |
 | GET | `/` | Home dashboard | Viewer, Admin |
 | GET | `/documents` | Document folder view, by category or by entity (`?view=`) | Viewer, Admin |
 | GET | `/documents/folders` | Folder view switch and folders (HTMX partial) | Viewer, Admin |
 | GET | `/documents/inside` | Search what family documents say (`?q=`, a full page); 429 with `Retry-After` when the person's limit is reached | Viewer, Admin |
 | GET | `/documents/search` | Search by name, folder or owner, every word in any order (HTMX partial); takes `view` (`category` or `entity`) and answers `HX-Replace-Url` so the search survives Back | Viewer, Admin |
-| GET | `/documents/{id}/preview` | Inline PDF proxy | Viewer, Admin |
+| GET | `/documents/{id}/preview` | Show a PDF or picture in the browser; other types download (ADR-007) | Viewer, Admin |
 | GET | `/documents/{id}/download` | File download proxy | Viewer, Admin |
-| GET | `/finances` | Net worth and asset allocation | Viewer, Admin |
-| GET | `/portfolio` | Holdings and performance | Viewer, Admin |
+| GET | `/finances` | Account totals, trend, sources, cash and digital currency | Viewer, Admin |
+| GET | `/portfolio` | Investment accounts, and holdings when connected | Viewer, Admin |
 | GET | `/entities` | Entity list with status | Viewer, Admin |
 | GET | `/entities/{id}` | Entity detail view | Viewer, Admin |
-| GET | `/admin/refresh-status` | Per-service refresh log | Admin only |
-| POST | `/admin/refresh/{service}` | Trigger manual refresh | Admin only |
+| GET | `/admin/refresh-status` | State of each refresh service and the scheduler (JSON) | Admin only |
+| POST | `/admin/refresh/{service}` | Trigger manual refresh (202; 403 for a cross-site post) | Admin only |
 | GET | `/admin/manual-marks` | Accounts valued by hand, oldest first | Admin only |
 | GET | `/chat/ask` | Redirect a reopened answer page to Home (303); 404 when the flag does not allow the role | Viewer, Admin per `CHAT_ENABLED_FOR` |
 | POST | `/chat/ask` | Ask a question (question panel; HTMX fragment or Home page); 404 when the flag does not allow the role; 403 for a cross-site post; 413 for an oversized body | Viewer, Admin per `CHAT_ENABLED_FOR` |
@@ -246,8 +299,8 @@ CREATE TABLE stale_warnings (
 | Service | Expected endpoint | Response shape |
 | --- | --- | --- |
 | `llc-manager` | `GET /api/v1/entities` | `{items: [{id, legal_name, entity_type, formation_state, is_active, ...}], total}`, plus an optional `compliance` object (llc-manager PR #120, unmerged): `{next_due_date: date or null, status: current, due_soon, overdue or unknown, registered_agent_name: text or null}`. All of `compliance` is optional; the portal's one mapping module is `app/entity_status.py` (see Entity status labels below) |
-| `pp-security-master` | `GET /api/v1/portfolio/summary` | `{holdings: [...], performance: [...]}` |
-| `xero_crypto` | `GET /api/v1/positions` | `[{asset, quantity, usd_value, ...}]` |
+| `pp-security-master` | `GET /api/v1/portfolio/summary` | `{holdings: [{id, security_name, sector, current_value, allocation_pct}], performance: [{date, total_value, benchmark}]}` |
+| `xero_crypto` | `GET /api/v1/positions` | `[{id, asset, quantity, usd_value, ...}]`, or the same items paged as `{items, total}` |
 | `llc-manager` (documents) | `GET /api/v1/documents` | `{items: [{id, title, category, entity_id, document_type, document_date, is_confidential, created_at, updated_at, ...}], total}` |
 | `llc-manager` (document file) | `GET /api/v1/documents/{id}/file` | The file bytes with its `Content-Type`; streamed per request by the preview and download routes (ADR-007) |
 
@@ -255,10 +308,13 @@ Upstream commercial systems -- **Kubera** (net worth aggregation), **Portfolio P
 (desktop investment tracker), **Box** (document storage), and **Google Drive** -- are not
 contacted by the portal. Each backend service owns its own integration with these systems.
 
-**Outbound auth**: The mechanism by which the portal authenticates to each backend
-(API key in header, private network restriction, mTLS) must be confirmed with each `#ASSUME` `#VERIFY`
-backend team before Phase 1 begins. The portal sends the key from
-`BACKEND_<NAME>_API_KEY` as `X-API-Key` on every request to that backend.
+List requests carry `page` and `size=100`; a short or runaway page set fails the
+refresh and keeps the old cache.
+
+**Outbound auth**: the portal sends the key from `BACKEND_<NAME>_API_KEY` as
+`X-API-Key` on every request to that backend. `#ASSUME` each backend checks it.
+`#VERIFY` confirm with each backend team before its URL and key are set in the
+deployment.
 
 ### Entity status labels (A5)
 
@@ -367,6 +423,10 @@ model URL without its key stops startup:
 | `LLM_TIMEOUT_SECONDS` | `30` | Most the model step may take, including the wait for a slot; search time is not counted |
 | `CHAT_INSTRUCTIONS_PATH` | unset | Instructions file used as the system prompt; never stored in this repository |
 | `CHAT_ENABLED_FOR` | `admin` | Who sees the panel: `admin`, `all` or `none` |
+| `CHAT_RATE_LIMIT_PER_MINUTE` | `6` | Most questions one person may ask in any 60 seconds |
+| `CHAT_RATE_LIMIT_PER_HOUR` | `60` | Most questions one person may ask in any hour; not below the per-minute figure |
+
+Search inside documents has fixed limits of its own, in `app/document_search.py`.
 
 ## 5. Security
 
@@ -429,19 +489,35 @@ and `/static/`, this is the only path that is not behind a signed-in identity.
 
 ### Authorization
 
-Role-based: Viewer (read-only; all primary portal routes) vs Admin (adds refresh triggers
-and refresh status view). Role determined by the JWT `groups` claim: membership of
+Role-based: Viewer (read-only; all primary portal routes) vs Admin (adds confidential
+documents, the refresh triggers, the refresh status and the accounts valued by hand). Role determined by the JWT `groups` claim: membership of
 `FO_ADMIN_GROUP` (default `fo-admin`) grants Admin, `FO_VIEWER_GROUP` (default
 `fo-viewer`) grants Viewer, and a token with neither is refused. Every `/admin/*` path
 requires Admin. The principal (username, email, name, role) is stored on
 `request.state.principal`.
 
+### Responses and Shared Tablets
+
+- Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy:
+  same-origin`, `X-Frame-Options` and a Content-Security-Policy (frames, plugins, base
+  URL, scripts from the portal only with eval allowed for HTMX, and forms posted only
+  to the portal and the sign-in origin). HSTS belongs to Traefik.
+- Pages are `Cache-Control: private, no-store`, so Back after sign-out shows nothing;
+  static files are `no-cache`. HTMX keeps no page history.
+- The two forms that act (`POST /chat/ask`, `POST /admin/refresh/{service}`) refuse a
+  cross-site post.
+- Query strings are cut from the portal's own request logs, because searches are in the
+  address.
+- Errors are plain portal pages that show no internal detail; the JSON endpoints answer
+  in JSON.
+
 ### Data Protection
 
 - **In Transit**: TLS terminated at Traefik; internal backend service calls over HTTPS
   or trusted private network
-- **At Rest**: SQLite file on the portal host; no PII beyond email addresses and financial
-  summaries; disk encryption at host level is the operator's responsibility
+- **At Rest**: the SQLite file holds entity and account names, document titles and
+  balances, but no document contents, email addresses, questions or answers; backups
+  hold the same; disk encryption at host level is the operator's responsibility
 - **Document index**: the Qdrant `family-docs` collection holds the full chunk text of
   every indexed document, with confidentiality, entity and tax-return flags on each
   point, and the `tax-law` collection holds the licensed knowledge-base text (ADR-006).
@@ -476,20 +552,23 @@ or an error message visible to primary users. Backend errors during refresh are 
 
 ### Logging
 
-- **Format**: Structured JSON via `structlog`
-- **Levels**: DEBUG (dev), INFO (refresh events), WARNING (stale threshold breach),
-  ERROR (backend unreachable, JWT validation failure)
-- **Never log**: financial values, document contents, email addresses beyond INFO-level
-  auth events
+- **Format**: `structlog` with its default console output, one line per event (time,
+  level, event name, then `key=value` pairs). Nothing configures JSON output. Uvicorn
+  writes the request log.
+- **Levels**: INFO (start-up, successful refreshes, refused sign-ins with a reason
+  category), WARNING (failed refreshes, `data_stale`, rate limits), ERROR (failed
+  backups, failed searches)
+- **Never log**: financial values, keys, tokens, names, document contents, search or
+  question text, email addresses
 
 ## 7. Performance Requirements
 
 | Metric | Target | Measurement |
 | --- | --- | --- |
-| Page render (from cache) | < 1 second | Playwright timing on 10 Mbps tablet sim |
-| Document list render | < 1 second for up to 500 documents | Playwright timing |
-| HTMX search response | < 500 ms | Network tab, search input delay |
-| Refresh scheduler | Completes within 60 seconds per service | `refresh_log.duration_ms`, excluding rate-limit waits |
+| Page render (from cache) | < 1 second | `tests/integration/test_page_speed.py` times the server building each page from a full cache; time on the tablet over the home network is not measured |
+| Document list render | < 1 second for up to 500 documents | The same test, with 500 documents |
+| HTMX search response | < 500 ms | Not measured; check on the tablet |
+| Refresh scheduler | A run that did not wait on a rate limit completes within 60 seconds per service | `refresh_log.duration_ms`. The figure includes any rate-limit waits, and a run that waited logs `backend_rate_limited`, so judge the target on runs without one |
 
 ## 8. Testing Strategy
 
@@ -504,8 +583,9 @@ or an error message visible to primary users. Backend errors during refresh are 
   template context builders
 - **Integration**: Full page renders with SQLite fixture data; HTMX partial responses;
   refresh scheduler with mocked backend HTTP responses
-- **E2E**: Playwright at 1024x768 (tablet landscape); cover all five sections in
-  nominal state, stale state, and empty state
+- **E2E**: Playwright at 1024x768 (tablet landscape), with the layout checked again at
+  1366x768; every page with data. Stale and empty states are checked by the integration
+  tests on the rendered HTML
 
 ## Related Documents
 
@@ -515,4 +595,8 @@ or an error message visible to primary users. Backend errors during refresh are 
 - [ADR-005: Authentication, Authentik forward auth](../architecture/adr/adr-005-authentication-authentik-forward-auth.md)
 - [ADR-003: Backend Data Aggregation](../architecture/adr/adr-003-backend-data-aggregation.md)
 - [ADR-006: Document Indexer](../architecture/adr/adr-006-document-indexer.md)
+- [ADR-007: Live Document File Proxy](../architecture/adr/adr-007-live-document-file-proxy.md)
+- [ADR-008: Document Search](../architecture/adr/adr-008-document-search.md)
+- [ADR-009: Question Panel](../architecture/adr/adr-009-chat-live-model-call.md)
+- [Operations Runbook](../operations/runbook.md)
 - [Development Roadmap](./roadmap.md)

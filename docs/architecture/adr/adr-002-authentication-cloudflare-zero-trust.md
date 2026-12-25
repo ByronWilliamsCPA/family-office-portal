@@ -213,6 +213,6 @@ because Cloudflare Access itself sits in front of the deployed origin.
 
 - [ADR-001](./adr-001-frontend-rendering-architecture.md): Server-side session
   validation is consistent with server-rendered architecture
-- [Tech Spec](../../planning/tech-spec.md#6-security): JWT validation middleware details
+- [Tech Spec](../../planning/tech-spec.md#5-security): JWT validation middleware details
 - [Project Vision](../../planning/project-vision.md):
   Session behavior requirements (magic link, 30-day sessions)
