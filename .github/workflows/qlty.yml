@@ -38,7 +38,7 @@ jobs:
   # would require.
   qlty-gate:
     if: github.event_name == 'pull_request'
-    uses: ByronWilliamsCPA/.github/.github/workflows/python-qlty-gate.yml@74cfc8e9d1ea1f6babc40bea102b3071af620942  # v11.0.1
+    uses: ByronWilliamsCPA/.github/.github/workflows/python-qlty-gate.yml@ed8f9e5f729c9093656b2c618b070782b2bd6736  # v12.1.2
     permissions:
       contents: read
     with:
