@@ -82,8 +82,10 @@ infrastructure repository; what the portal relies on it for is marked
   time limits. Only PDF and common picture types are shown in the browser;
   everything else downloads, with `nosniff`.
 - **The next person at a shared tablet.** Pages are `Cache-Control: private,
-  no-store`, and HTMX keeps no page history, so Back after sign-out does not
-  show figures or names.
+  no-store`, and HTMX keeps no page history. `#ASSUME`: the tablet's browser
+  honours `no-store` when Back is pressed, so no figure or name shows after
+  sign-out. `#VERIFY`: on the tablet, sign out and press Back (not done yet).
+  Downloaded files are not covered (see "Known Limitations").
 
 ### Input, output and other services
 
@@ -115,9 +117,13 @@ infrastructure repository; what the portal relies on it for is marked
 
 ### Privacy of logs and data
 
-- Logs never carry balances, account or personal names, document text, search
-  or question text, tokens or keys. Query strings are cut from the portal's request log, because
-  searches are in the address.
+- Logs never carry balances, account names, document text, search or question
+  text, tokens or keys. Personal names and email addresses are left out too,
+  with one exception: when a signed-in person who is not an Admin is refused an
+  admin page, their sign-in username is written at INFO level, and an Authentik
+  username can be a name or an email address.
+- Query strings are cut from the portal's request log, because searches are in
+  the address.
 - The database and its backup copies hold balances, account and entity names
   and document titles, not document contents. The search index holds document
   text, so access to it is access to the documents (ADR-006).
@@ -137,11 +143,15 @@ password-based auth, OAuth flows, or session cookies are implemented in the
 portal, and none are planned.
 
 The application never writes to or directly contacts upstream commercial
-systems. It writes only to its own SQLite database: scheduled refresh jobs
-store backend data there, and the balance intake stores delivered account
-balances. Pages read that database. The exceptions that call another service
-while a person waits are document preview and download (ADR-007), search
-inside documents (ADR-008) and the question panel (ADR-009).
+systems. The web process stores data only in its own SQLite database (and in
+the copy it makes of it before a schema upgrade): scheduled refresh jobs store
+backend data there, and the balance intake stores delivered account balances.
+Pages read that database. Commands run from the same image write elsewhere:
+the indexer and tax-law commands put document and knowledge-base text, with its
+vectors, into the search index (Qdrant), and the backup command writes copies
+of the database. The exceptions that call another service while a person waits
+are document preview and download (ADR-007), search inside documents (ADR-008)
+and the question panel (ADR-009).
 
 ## Known Limitations
 
@@ -155,7 +165,10 @@ inside documents (ADR-008) and the question panel (ADR-009).
 - Hiding identifying numbers in search excerpts works by their shape and is not
   a guarantee.
 - A change to a document's confidential flag at the source takes effect at the
-  next documents refresh.
+  next successful documents refresh. While refreshes fail, the old flag stays in
+  force, so a newly confidential document stays visible to Viewers.
+- A downloaded document is saved on the tablet and stays there after sign-out;
+  the portal cannot remove it.
 - Request limits are held in memory, so a restart resets them.
 - The portal does not encrypt its database or backups; disk encryption is the
   host's job.

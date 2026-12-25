@@ -502,8 +502,10 @@ requires Admin. The principal (username, email, name, role) is stored on
   same-origin`, `X-Frame-Options` and a Content-Security-Policy (frames, plugins, base
   URL, scripts from the portal only with eval allowed for HTMX, and forms posted only
   to the portal and the sign-in origin). HSTS belongs to Traefik.
-- Pages are `Cache-Control: private, no-store`, so Back after sign-out shows nothing;
-  static files are `no-cache`. HTMX keeps no page history.
+- Pages are `Cache-Control: private, no-store`; static files are `no-cache`. HTMX keeps
+  no page history. `#ASSUME` the tablet's browser honours `no-store` on Back, so nothing
+  shows after sign-out. `#VERIFY` on the tablet (not done yet). A downloaded file stays
+  on the device.
 - The two routes a signed-in person can act with (`POST /chat/ask`,
   `POST /admin/refresh/{service}`) refuse a cross-site post.
 - Query strings are cut from the portal's own request logs, because searches are in the
@@ -559,7 +561,9 @@ or an error message visible to primary users. Backend errors during refresh are 
   category), WARNING (failed refreshes, `data_stale`, rate limits), ERROR (failed
   backups, failed searches)
 - **Never log**: financial values, keys, tokens, names, document contents, search or
-  question text, email addresses
+  question text, email addresses. One exception: an `auth_denied` line with
+  `reason=admin_required` carries the sign-in username, which can be a name or an
+  email address.
 
 ## 7. Performance Requirements
 
