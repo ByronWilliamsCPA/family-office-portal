@@ -153,7 +153,7 @@ The question is the user message.
   whose full name appears in the question or answer is shown with its figure
   and as-of date, and a question containing a balance-related keyword gets a
   total (a simple keyword match, not an intent check; "Amendment 2026-12-25"
-  says which total). The label says the figures come from the portal and may
+  says which totals). The label says the figures come from the portal and may
   have changed.
 - Every answer carries "Educational, not legal or tax advice."
 
@@ -296,35 +296,19 @@ to the ones above.
 
 - Accounts that share a name are all shown, each with its owner. Before, one
   of them was shown and could be taken for the other.
-- Every total covers all owners, and a category total says so ("All cash
-  accounts"). A question that names an owner gets no total: the reply says
-  Finances shows each owner's total. An owner counts by full name, by the name
-  without an ending such as "LLC", or by its first word, because a wrong match
-  only hides a figure.
-- A balance question that names a category (cash, investments, retirement,
-  alternative investments, digital currency) gets that category's total and no
-  other, except as below. The bank and checking accounts mean cash; an IRA, a
-  401(k) and a pension mean retirement; bitcoin and ethereum mean digital
-  currency. A category total that leaves out other currencies says so.
-- A question that names an account gets no total, unless it also asks for
-  everything ("altogether", "total worth", "including" it). When the account's
-  name starts with a category word ("Retirement Savings"), that category's
-  total is shown beside it. Otherwise the overall total is shown, with the note
-  that the home, vehicles and loans are not included.
-- "Including", "with", "plus", "as well as" or "counting" a category also shows
-  the overall total. A category left out ("not counting", "excluding",
-  "except", "without", "other than" and the like) gets no total of its own,
-  and if no other category is asked for, no total at all, because the overall
-  one counts it. When a word that takes something away ("not", "isn't",
-  "leave out") is left over outside those phrases, no category total is shown,
-  since it may be the category the person excluded.
-- An account or owner name in the question is not read as a category, with or
-  without an ending such as "LLC" or "Trust". A name that is only a category
-  ("Cash") is still read as one, so the category total is shown and the account
-  is listed under it.
-- These are phrase matches, not an understanding of the question. A wording
-  they miss can still get a figure that is correctly labelled but not the one
-  asked for.
+- A balance question gets every total: all US dollar accounts, then each
+  category (cash, investments, retirement, alternative investments, digital
+  currency), each named for what it covers. A line says they cover all owners
+  together and that Finances shows each owner's total. A category total that
+  leaves out other currencies says so.
+- The portal does not work out from the wording which total, or whose, was
+  meant. Rules that picked one figure were tried and reviewed twice; each time
+  ordinary wordings (an owner's name, "if you leave out retirement", an account
+  named after its owner) still got a wider or different figure than was asked,
+  shown as if it answered. A short labelled list can be misread too, but it
+  never claims to be the answer to the question.
+- An account named in the question or the answer is shown above the totals,
+  also when the question writes it as a possessive ("John's IRA").
 - When search or the model fails, or search has been switched off, the reply
   still shows the figures the question asks for and points at Finances and
   Documents. They come from the question text and the balance table only. A

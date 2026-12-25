@@ -367,12 +367,11 @@ Never implement password-based auth, OAuth flows, or session cookies.
   Jinja autoescaping; never `|safe`. Balances on screen come from the
   balance table, never from model text.
 - The balance box shows every account that shares a name, with its owner. A
-  question naming an owner gets no total, one naming a category gets that
-  category's total, one naming an account gets no total unless it asks for
-  everything, and others get the overall total (rules in ADR-009). A wrong
-  match must hide a figure, never show one of a wider or different scope. When
-  search or the model fails, the figures still show, taken only from the
-  question text and the balance table.
+  balance question gets the overall total and every category total, labelled
+  and marked as covering all owners. Never pick one total from the wording:
+  that was tried and kept showing a wider or different figure than was asked
+  (ADR-009). When search or the model fails, the figures still show, taken only
+  from the question text and the balance table.
 - Source names and dates come from the portal cache, and markdown marks are
   stripped from answers.
 - `app.routes.chat._while_connected` cancels the model call when the browser

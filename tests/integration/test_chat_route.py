@@ -528,8 +528,8 @@ async def test_seeded_document_cannot_change_the_rendered_balance(
         "Harbor Brokerage (Maple Holdings LLC): $1,234,567.89, as of "
         "September 30, 2026" in text
     )
-    # A named account is the answer; no larger total sits above it.
-    assert "All US dollar accounts" not in text
+    # The total beside it comes from the table too.
+    assert "All US dollar accounts: $1,237,067.89" in text
     system = model.bodies()[0]["messages"][0]["content"]
     assert system.count("## BALANCE TABLE") == 1
 
@@ -1213,15 +1213,15 @@ async def test_two_accounts_with_one_name_are_both_shown_with_their_owner(
 
 
 @pytest.mark.usefixtures("chat_env", "searcher")
-async def test_a_cash_question_shows_the_cash_total_not_all_accounts(
+async def test_a_cash_question_shows_the_cash_total_under_its_own_name(
     client: AsyncClient, model: FakeModel, tmp_db_path: Path
 ) -> None:
-    """The box must not answer "how much cash" with every account added up."""
+    """The box must not answer "how much cash" with every account added up only."""
     del model
     seed_balances(tmp_db_path)
     text = await _ask(client, "How much cash do we have?")
     assert "All cash accounts: $2,500.00, as of October 1, 2026" in text
-    assert "All US dollar accounts" not in text
+    assert "All US dollar accounts: $1,237,067.89" in text
 
 
 @pytest.mark.parametrize(
@@ -1982,11 +1982,13 @@ async def test_the_box_says_what_the_overall_total_leaves_out(
 
 
 @pytest.mark.usefixtures("chat_env", "searcher", "model")
-async def test_an_owner_question_points_at_finances_instead_of_a_total(
+async def test_totals_say_they_cover_all_owners(
     client: AsyncClient, tmp_db_path: Path
 ) -> None:
-    """No all-owner figure is put under a question about one owner."""
+    """A figure under a question about one owner is never taken for theirs."""
     seed_balances(tmp_db_path)
     text = await _ask(client, "How much does Maple Holdings have?")
-    assert "All US dollar accounts" not in text
+    said = text.index("These totals are for all owners together.")
+    assert said < text.index("All US dollar accounts:")
     assert "shows each owner&#39;s total" in text
+    assert 'href="/finances"' in text
