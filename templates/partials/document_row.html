@@ -1,0 +1,16 @@
+{# One document in a list. The owner and date tell documents with one name
+   apart. The details drop under the name when there is no room for both, so
+   the name never squeezes to a word a line on a zoomed or narrow screen. #}
+{% macro document_row(doc, owner=none, show_category=false) -%}
+<li class="px-5 py-2 flex flex-wrap items-center justify-between gap-x-4">
+  <div class="min-w-0 grow basis-56">
+    <a class="inline-block max-w-full break-words py-2 text-blue-800 underline" href="{{ doc['id'] | document_url }}">{{ doc['name'] }}</a>
+    {% if owner %}<p class="break-words pb-1 text-base text-slate-600">{{ owner }}</p>{% endif %}
+  </div>
+  <span class="flex flex-wrap items-center gap-x-4">
+    {% if show_category %}<span class="text-slate-500">{{ doc['category'] }}</span>{% endif %}
+    {% if doc['document_date'] %}<span class="whitespace-nowrap text-slate-500">{{ doc['document_date'] | friendly_date }}</span>{% endif %}
+    <a class="inline-block py-2 text-blue-800 underline" href="{{ doc['id'] | document_url('download') }}">Download</a>
+  </span>
+</li>
+{%- endmacro %}

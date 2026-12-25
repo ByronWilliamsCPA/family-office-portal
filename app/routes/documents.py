@@ -1,17 +1,19 @@
 # SPDX-FileCopyrightText: 2026 Byron Williams
 # SPDX-License-Identifier: MIT
-"""Documents section routes: folders, name search, preview, and download.
+"""Documents section routes: folders, searches, preview, and download.
 
 Folders come in two views of the same cached documents: by category and by
 entity. Preview and download stream the file from llc-manager on each
 request, a bounded exception to the cached-read rule of ADR-003 recorded in
-ADR-007. The folder and search views read the SQLite cache.
+ADR-007. ``/documents/inside`` searches what documents say through the search
+stack, another bounded exception (ADR-008). The folder and name search views
+read only the SQLite cache.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlencode
 
 import structlog
@@ -19,8 +21,10 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse
 from starlette.responses import Response, StreamingResponse
 
-from app import cache, document_files
+from app import cache, document_files, document_search
 from app.config import BackendConfigError, load_settings
+from app.retrieval.search import build_search_service
+from app.retrieval.settings import document_search_connected
 from app.routes._context import freshness, include_confidential
 from app.templating import render
 
@@ -32,13 +36,32 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 logger = structlog.get_logger(__name__)
 
 OptionalSearch = Annotated[
-    str | None, Query(max_length=200, description="Optional name search.")
+    str | None,
+    Query(
+        max_length=200,
+        description="Optional words to find in names, categories and owners.",
+    ),
 ]
 LiveSearch = Annotated[
     str,
     Query(
         max_length=200,
-        description="Text to find in names; empty when the box was cleared.",
+        description=(
+            "Words to find in names, categories and owners; empty when the box "
+            "was cleared."
+        ),
+    ),
+]
+
+
+InsideSearch = Annotated[
+    str,
+    Query(
+        max_length=200,
+        description=(
+            "Words or a question about what a document says; empty shows only "
+            "the search box."
+        ),
     ),
 ]
 
@@ -49,6 +72,18 @@ ViewChoice = Annotated[
     DocumentView,
     Query(description="Group folders by category (default) or by entity."),
 ]
+
+# The plan's categories, in the plan's order (tech-spec, documents table). Every
+# one has a folder even when empty, so the folders never move about.
+CATEGORY_FOLDERS: tuple[str, ...] = (
+    "Estate Planning",
+    "LLCs",
+    "Trusts",
+    "Tax Returns",
+    "Insurance",
+    "Personal records",
+    "Other",
+)
 
 # Folder title for documents whose entity is missing, not cached, or has a
 # blank name. An entity id is never shown as a title.
@@ -72,10 +107,25 @@ class Folder:
 
 
 def _group_by_category(documents: list[aiosqlite.Row]) -> list[Folder]:
-    groups: dict[str, list[aiosqlite.Row]] = {}
+    """Group visible documents into the plan's category folders.
+
+    Args:
+        documents (list[aiosqlite.Row]): Documents the caller may see.
+
+    Returns:
+        list[Folder]: Every ``CATEGORY_FOLDERS`` folder in order, empty ones
+        included, then a folder for any other stored category so no document
+        drops off the page. No folders at all when there are no documents.
+    """
+    if not documents:
+        return []
+    groups: dict[str, list[aiosqlite.Row]] = {title: [] for title in CATEGORY_FOLDERS}
     for doc in documents:
         groups.setdefault(str(doc["category"]), []).append(doc)
-    return [Folder(title, None, docs) for title, docs in sorted(groups.items())]
+    others = sorted(set(groups).difference(CATEGORY_FOLDERS))
+    return [
+        Folder(title, None, groups[title]) for title in (*CATEGORY_FOLDERS, *others)
+    ]
 
 
 def _group_by_entity(
@@ -137,6 +187,29 @@ async def _folders(view: DocumentView, *, admin: bool) -> list[Folder]:
     return _group_by_category(documents)
 
 
+async def _name_matches(query: str, *, admin: bool) -> dict[str, Any]:
+    """Return the name search results and whether the list was cut off.
+
+    Args:
+        query (str): Search text without surrounding space; may be empty.
+        admin (bool): Whether confidential documents may match.
+
+    Returns:
+        dict[str, Any]: ``documents`` (at most ``cache.SEARCH_LIMIT`` rows),
+        ``cut_off`` and ``search_limit`` template values.
+    """
+    rows: list[aiosqlite.Row] = []
+    if query:
+        rows = await cache.search_documents(
+            query, include_confidential=admin, limit=cache.SEARCH_LIMIT + 1
+        )
+    return {
+        "documents": rows[: cache.SEARCH_LIMIT],
+        "cut_off": len(rows) > cache.SEARCH_LIMIT,
+        "search_limit": cache.SEARCH_LIMIT,
+    }
+
+
 @router.get(
     "",
     summary="Document folders",
@@ -156,7 +229,7 @@ async def documents_index(
 
     Args:
         request (Request): Current request.
-        q (OptionalSearch): Optional name search text.
+        q (OptionalSearch): Optional words to search for.
         view (ViewChoice): ``category`` (default) or ``entity``.
 
     Returns:
@@ -164,17 +237,15 @@ async def documents_index(
     """
     admin = include_confidential(request)
     query = (q or "").strip()
-    results = (
-        await cache.search_documents(query, include_confidential=admin) if query else []
-    )
     return render(
         request,
         "pages/documents.html",
         section="documents",
         view=view,
         folders=await _folders(view, admin=admin),
+        owners=await cache.get_entity_names(),
         query=query,
-        documents=results,
+        **(await _name_matches(query, admin=admin)),
         **(await freshness("documents")),
     )
 
@@ -207,6 +278,7 @@ async def documents_folders(
         section="documents",
         view=view,
         folders=await _folders(view, admin=include_confidential(request)),
+        owners=await cache.get_entity_names(),
     )
 
 
@@ -229,7 +301,7 @@ def _page_address(query: str, view: DocumentView) -> str:
 
 @router.get(
     "/search",
-    summary="Search documents by name (HTMX partial)",
+    summary="Search documents by name, category or owner (HTMX partial)",
     response_class=HTMLResponse,
     status_code=status.HTTP_200_OK,
 )
@@ -252,28 +324,74 @@ async def documents_search(
 
     Args:
         request (Request): Current request.
-        q (LiveSearch): Text to find in document names; may be empty.
+        q (LiveSearch): Words to find in names, categories and owners; may be
+            empty.
         view (ViewChoice): Folder view shown under the results.
 
     Returns:
         Response: HTML fragment listing matching documents.
     """
     query = q.strip()
-    results = (
-        await cache.search_documents(
-            query, include_confidential=include_confidential(request)
-        )
-        if query
-        else []
-    )
     response = render(
         request,
         "partials/document_results.html",
         section="documents",
         query=query,
-        documents=results,
+        **(await _name_matches(query, admin=include_confidential(request))),
     )
     response.headers["HX-Replace-Url"] = _page_address(query, view)
+    return response
+
+
+@router.get(
+    "/inside",
+    summary="Search inside documents",
+    response_class=HTMLResponse,
+    status_code=status.HTTP_200_OK,
+    responses={429: {"description": "Too many searches, or one still running"}},
+)
+async def documents_inside(request: Request, q: InsideSearch = "") -> Response:
+    """Search what family documents say and list the closest ones.
+
+    A plain GET that works without JavaScript and runs only when the form is
+    sent, never while typing. Authentication: Viewer or Admin (ADR-005).
+    Viewers never see confidential documents. Each person has their own limit
+    on searches, apart from their questions.
+
+    Args:
+        request (Request): Current request.
+        q (InsideSearch): Words or a question; blank shows only the form.
+
+    Returns:
+        Response: The page with results, a calm sentence when search failed or
+        was too slow, or 429 with ``Retry-After`` when the limit refused it.
+    """
+    query = q.strip()
+    found = None
+    if (
+        query
+        and load_settings().is_connected("llc_manager")
+        and document_search_connected()
+    ):
+        principal = getattr(request.state, "principal", None)
+        found = await document_search.search_inside(
+            query,
+            include_confidential=include_confidential(request),
+            user=str(getattr(principal, "username", "") or "unknown"),
+            factory=build_search_service,
+        )
+    refused = found is not None and found.retry_after is not None
+    response = render(
+        request,
+        "pages/document_inside.html",
+        section="documents",
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS if refused else 200,
+        query=query,
+        found=found,
+        **(await freshness("documents")),
+    )
+    if found is not None and found.retry_after is not None:
+        response.headers["Retry-After"] = str(found.retry_after)
     return response
 
 

@@ -690,11 +690,11 @@
     },
     "/documents": {
       "get": {
-        "description": "Render documents in category or entity folders, with name search.\n\nWorks without JavaScript: the search form submits here with ``q`` and\n``view``, and the view links are plain links. Authentication: Viewer or\nAdmin (ADR-005). Viewers never see confidential documents, in either view.\n\nArgs:\n    request (Request): Current request.\n    q (OptionalSearch): Optional name search text.\n    view (ViewChoice): ``category`` (default) or ``entity``.\n\nReturns:\n    Response: Rendered documents page.",
+        "description": "Render documents in category or entity folders, with name search.\n\nWorks without JavaScript: the search form submits here with ``q`` and\n``view``, and the view links are plain links. Authentication: Viewer or\nAdmin (ADR-005). Viewers never see confidential documents, in either view.\n\nArgs:\n    request (Request): Current request.\n    q (OptionalSearch): Optional words to search for.\n    view (ViewChoice): ``category`` (default) or ``entity``.\n\nReturns:\n    Response: Rendered documents page.",
         "operationId": "documents_index_documents_get",
         "parameters": [
           {
-            "description": "Optional name search.",
+            "description": "Optional words to find in names, categories and owners.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -708,7 +708,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional name search.",
+              "description": "Optional words to find in names, categories and owners.",
               "title": "Q"
             }
           },
@@ -807,19 +807,69 @@
         ]
       }
     },
-    "/documents/search": {
+    "/documents/inside": {
       "get": {
-        "description": "Return the search results fragment used by the Documents page.\n\nAn empty search returns an empty fragment, so clearing the box clears the\nold results instead of leaving them on the page.\n\nWhen the document service is not connected the fragment says so, as the\nfull page does, instead of listing links that could only answer 503.\n\nThe browser keeps no copy of the page, so Back rebuilds it from the\naddress. ``HX-Replace-Url`` makes the address match what is on screen\nwithout adding a step to the history.\n\nArgs:\n    request (Request): Current request.\n    q (LiveSearch): Text to find in document names; may be empty.\n    view (ViewChoice): Folder view shown under the results.\n\nReturns:\n    Response: HTML fragment listing matching documents.",
-        "operationId": "documents_search_documents_search_get",
+        "description": "Search what family documents say and list the closest ones.\n\nA plain GET that works without JavaScript and runs only when the form is\nsent, never while typing. Authentication: Viewer or Admin (ADR-005).\nViewers never see confidential documents. Each person has their own limit\non searches, apart from their questions.\n\nArgs:\n    request (Request): Current request.\n    q (InsideSearch): Words or a question; blank shows only the form.\n\nReturns:\n    Response: The page with results, a calm sentence when search failed or\n    was too slow, or 429 with ``Retry-After`` when the limit refused it.",
+        "operationId": "documents_inside_documents_inside_get",
         "parameters": [
           {
-            "description": "Text to find in names; empty when the box was cleared.",
+            "description": "Words or a question about what a document says; empty shows only the search box.",
             "in": "query",
             "name": "q",
             "required": false,
             "schema": {
               "default": "",
-              "description": "Text to find in names; empty when the box was cleared.",
+              "description": "Words or a question about what a document says; empty shows only the search box.",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many searches, or one still running"
+          }
+        },
+        "summary": "Search inside documents",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/documents/search": {
+      "get": {
+        "description": "Return the search results fragment used by the Documents page.\n\nAn empty search returns an empty fragment, so clearing the box clears the\nold results instead of leaving them on the page.\n\nWhen the document service is not connected the fragment says so, as the\nfull page does, instead of listing links that could only answer 503.\n\nThe browser keeps no copy of the page, so Back rebuilds it from the\naddress. ``HX-Replace-Url`` makes the address match what is on screen\nwithout adding a step to the history.\n\nArgs:\n    request (Request): Current request.\n    q (LiveSearch): Words to find in names, categories and owners; may be\n        empty.\n    view (ViewChoice): Folder view shown under the results.\n\nReturns:\n    Response: HTML fragment listing matching documents.",
+        "operationId": "documents_search_documents_search_get",
+        "parameters": [
+          {
+            "description": "Words to find in names, categories and owners; empty when the box was cleared.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Words to find in names, categories and owners; empty when the box was cleared.",
               "maxLength": 200,
               "title": "Q",
               "type": "string"
@@ -864,7 +914,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Search documents by name (HTMX partial)",
+        "summary": "Search documents by name, category or owner (HTMX partial)",
         "tags": [
           "documents"
         ]

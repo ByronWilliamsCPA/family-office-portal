@@ -301,7 +301,7 @@
           ],
           "name": "Document folders",
           "request": {
-            "description": "Render documents in category or entity folders, with name search.\n\nWorks without JavaScript: the search form submits here with ``q`` and\n``view``, and the view links are plain links. Authentication: Viewer or\nAdmin (ADR-005). Viewers never see confidential documents, in either view.\n\nArgs:\n    request (Request): Current request.\n    q (OptionalSearch): Optional name search text.\n    view (ViewChoice): ``category`` (default) or ``entity``.\n\nReturns:\n    Response: Rendered documents page.",
+            "description": "Render documents in category or entity folders, with name search.\n\nWorks without JavaScript: the search form submits here with ``q`` and\n``view``, and the view links are plain links. Authentication: Viewer or\nAdmin (ADR-005). Viewers never see confidential documents, in either view.\n\nArgs:\n    request (Request): Current request.\n    q (OptionalSearch): Optional words to search for.\n    view (ViewChoice): ``category`` (default) or ``entity``.\n\nReturns:\n    Response: Rendered documents page.",
             "header": [
               {
                 "key": "X-authentik-jwt",
@@ -319,7 +319,7 @@
               ],
               "query": [
                 {
-                  "description": "Optional name search.",
+                  "description": "Optional words to find in names, categories and owners.",
                   "disabled": true,
                   "key": "q",
                   "value": ""
@@ -400,9 +400,57 @@
               }
             }
           ],
-          "name": "Search documents by name (HTMX partial)",
+          "name": "Search inside documents",
           "request": {
-            "description": "Return the search results fragment used by the Documents page.\n\nAn empty search returns an empty fragment, so clearing the box clears the\nold results instead of leaving them on the page.\n\nWhen the document service is not connected the fragment says so, as the\nfull page does, instead of listing links that could only answer 503.\n\nThe browser keeps no copy of the page, so Back rebuilds it from the\naddress. ``HX-Replace-Url`` makes the address match what is on screen\nwithout adding a step to the history.\n\nArgs:\n    request (Request): Current request.\n    q (LiveSearch): Text to find in document names; may be empty.\n    view (ViewChoice): Folder view shown under the results.\n\nReturns:\n    Response: HTML fragment listing matching documents.",
+            "description": "Search what family documents say and list the closest ones.\n\nA plain GET that works without JavaScript and runs only when the form is\nsent, never while typing. Authentication: Viewer or Admin (ADR-005).\nViewers never see confidential documents. Each person has their own limit\non searches, apart from their questions.\n\nArgs:\n    request (Request): Current request.\n    q (InsideSearch): Words or a question; blank shows only the form.\n\nReturns:\n    Response: The page with results, a calm sentence when search failed or\n    was too slow, or 429 with ``Retry-After`` when the limit refused it.",
+            "header": [
+              {
+                "key": "X-authentik-jwt",
+                "type": "text",
+                "value": "{{authentikJwt}}"
+              }
+            ],
+            "method": "GET",
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "documents",
+                "inside"
+              ],
+              "query": [
+                {
+                  "description": "Words or a question about what a document says; empty shows only the search box.",
+                  "disabled": true,
+                  "key": "q",
+                  "value": ""
+                }
+              ],
+              "raw": "{{baseUrl}}/documents/inside"
+            }
+          },
+          "response": []
+        },
+        {
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const authed = Boolean(pm.variables.get('authentikJwt'));",
+                  "pm.test('status is in the expected range', function () {",
+                  "    const expected = authed ? [200, 422] : [403];",
+                  "    pm.expect(expected).to.include(pm.response.code);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "name": "Search documents by name, category or owner (HTMX partial)",
+          "request": {
+            "description": "Return the search results fragment used by the Documents page.\n\nAn empty search returns an empty fragment, so clearing the box clears the\nold results instead of leaving them on the page.\n\nWhen the document service is not connected the fragment says so, as the\nfull page does, instead of listing links that could only answer 503.\n\nThe browser keeps no copy of the page, so Back rebuilds it from the\naddress. ``HX-Replace-Url`` makes the address match what is on screen\nwithout adding a step to the history.\n\nArgs:\n    request (Request): Current request.\n    q (LiveSearch): Words to find in names, categories and owners; may be\n        empty.\n    view (ViewChoice): Folder view shown under the results.\n\nReturns:\n    Response: HTML fragment listing matching documents.",
             "header": [
               {
                 "key": "X-authentik-jwt",
@@ -421,7 +469,7 @@
               ],
               "query": [
                 {
-                  "description": "Text to find in names; empty when the box was cleared.",
+                  "description": "Words to find in names, categories and owners; empty when the box was cleared.",
                   "disabled": true,
                   "key": "q",
                   "value": ""

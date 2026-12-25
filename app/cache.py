@@ -230,33 +230,101 @@ async def get_document(
     return rows[0] if rows else None
 
 
+# Rows the name search lists. The caller asks for one more to learn whether the
+# list was cut off.
+SEARCH_LIMIT = 50
+# Words past this are ignored, so a pasted paragraph cannot build a huge query.
+_MAX_SEARCH_WORDS = 10
+_SEARCH_FIELDS = ("d.name", "d.category", "e.name")
+# The same fields with "_" and "-" read as spaces, as file names use them.
+_SPACED_FIELDS = tuple(
+    f"REPLACE(REPLACE({field}, '_', ' '), '-', ' ')" for field in _SEARCH_FIELDS
+)
+
+
+def _search_words(query: str) -> tuple[list[str], tuple[str, ...]]:
+    """Split a name search into words and pick the fields they are matched on.
+
+    "_" and "-" inside a typed word are read as spaces, so ``K-1`` stays one
+    phrase and finds "K-1" and "K 1". A query made only of those characters is
+    matched as typed, on the fields as stored.
+
+    Args:
+        query (str): Typed search text.
+
+    Returns:
+        tuple[list[str], tuple[str, ...]]: At most ``_MAX_SEARCH_WORDS`` words,
+        and the SQL expressions each one may be found in.
+    """
+    spaced = (w.replace("_", " ").replace("-", " ").strip() for w in query.split())
+    words = [w for w in spaced if w]
+    if words:
+        return words[:_MAX_SEARCH_WORDS], _SPACED_FIELDS
+    return query.split()[:_MAX_SEARCH_WORDS], _SEARCH_FIELDS
+
+
+def _like_pattern(word: str) -> str:
+    """Return a LIKE pattern that finds ``word`` as ordinary text.
+
+    Args:
+        word (str): One typed word.
+
+    Returns:
+        str: ``%word%`` with LIKE's own characters escaped.
+    """
+    escaped = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 async def search_documents(
     query: str,
     *,
     include_confidential: bool = False,
-    limit: int = 50,
+    limit: int = SEARCH_LIMIT,
 ) -> list[aiosqlite.Row]:
-    """Search cached document names (case-insensitive substring).
+    """Find cached documents by name, category or owner (case-insensitive).
+
+    Every word of the query must be found in at least one of the three, in any
+    order. The confidentiality rule is part of the same ``WHERE``, so a Viewer
+    cannot learn about a hidden document, or its owner, by searching.
 
     Args:
-        query (str): Text to find in document names.
+        query (str): Words to find.
         include_confidential (bool): Include documents flagged confidential.
         limit (int): Maximum rows returned.
 
     Returns:
-        list[aiosqlite.Row]: Matching document rows.
+        list[aiosqlite.Row]: Matching document rows, each with ``entity_name``
+        (None when the owner is unknown or has a blank name), ordered by
+        document name.
     """
-    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    confidential = "" if include_confidential else f" AND {_VIEWER_VISIBLE}"
-    # ``confidential`` is one of two fixed strings; values are bound.
-    query = (
-        "SELECT * FROM documents WHERE name LIKE ? ESCAPE '\\'"  # nosec B608
-        f"{confidential} ORDER BY name LIMIT ?"
+    words, fields = _search_words(query)
+    if not words:
+        return []
+    one_word = " OR ".join(f"{field} LIKE ? ESCAPE '\\'" for field in fields)
+    clauses = [f"({one_word})"] * len(words)
+    if not include_confidential:
+        clauses.append(_VIEWER_VISIBLE)
+    params: list[object] = [_like_pattern(word) for word in words for _ in fields]
+    # The clauses are built only from the fixed strings above; values are bound.
+    sql = (
+        "SELECT d.*, NULLIF(TRIM(e.name), '') AS entity_name "  # nosec B608
+        "FROM documents d LEFT JOIN entities e ON e.id = d.entity_id "
+        f"WHERE {' AND '.join(clauses)} "
+        "ORDER BY d.name, entity_name, d.document_date DESC, d.id LIMIT ?"
     )
-    return await _fetch_all(
-        query,
-        (f"%{escaped}%", limit),
-    )
+    return await _fetch_all(sql, (*params, limit))
+
+
+async def get_entity_names() -> dict[str, str]:
+    """Return the display name of every cached entity that has one.
+
+    Returns:
+        dict[str, str]: Entity id to name; blank names are left out, so an id
+        is never shown in place of a name.
+    """
+    rows = await _fetch_all("SELECT id, TRIM(name) AS name FROM entities")
+    return {str(row["id"]): str(row["name"]) for row in rows if row["name"]}
 
 
 async def get_refresh_log() -> list[aiosqlite.Row]:

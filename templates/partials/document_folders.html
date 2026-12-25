@@ -1,4 +1,5 @@
 {% from "partials/not_connected.html" import not_connected %}
+{% from "partials/document_row.html" import document_row %}
 {% if not connected.llc_manager %}
   {{ not_connected("Documents") }}
 {% else %}
@@ -14,24 +15,31 @@
 {# Outside the form in the markup but tied to it, so a view switch updates it. #}
 <input type="hidden" name="view" value="{{ view }}" form="document-search-form">
 {% if folders %}
+  {% if view == "category" %}
+  <nav aria-label="Jump to a folder" class="mb-6 flex flex-wrap items-center gap-x-6">
+    <span class="text-slate-600" aria-hidden="true">Jump to:</span>
+    {% for folder in folders %}
+    <a class="inline-block py-2 text-blue-800 underline" href="#folder-{{ loop.index }}">{{ folder.title }} ({{ folder.documents | length }})</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
   {% for folder in folders %}
   <section class="mb-8" aria-labelledby="folder-{{ loop.index }}">
     <h2 id="folder-{{ loop.index }}" class="text-xl font-semibold mb-1">
       {%- if folder.entity_id %}<a class="inline-block py-2 text-blue-800 underline" href="{{ folder.entity_id | entity_url }}">{{ folder.title }}</a>
       {%- else %}{{ folder.title }}{% endif -%}
     </h2>
+    {% if not folder.documents %}
+    {# The same words whether the folder is empty or all of it is hidden. #}
+    <p class="text-slate-600">No documents here yet.</p>
+    {% else %}
     <ul class="divide-y divide-stone-200 bg-white rounded-xl border border-stone-200">
       {% for doc in folder.documents %}
-      <li class="px-5 py-2 flex justify-between gap-4">
-        <a class="inline-block py-2 text-blue-800 underline" href="{{ doc['id'] | document_url }}">{{ doc['name'] }}</a>
-        <span class="flex items-center gap-4">
-          {% if view == "entity" %}<span class="text-slate-500">{{ doc['category'] }}</span>{% endif %}
-          {% if doc['document_date'] %}<span class="text-slate-500">{{ doc['document_date'] | friendly_date }}</span>{% endif %}
-          <a class="inline-block py-2 text-blue-800 underline" href="{{ doc['id'] | document_url('download') }}">Download</a>
-        </span>
-      </li>
+      {# A folder of one entity already names the owner in its title. #}
+      {{ document_row(doc, owners.get(doc['entity_id']) if view == "category" else none, show_category=view == "entity") }}
       {% endfor %}
     </ul>
+    {% endif %}
   </section>
   {% endfor %}
 {% else %}

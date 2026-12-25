@@ -476,6 +476,22 @@ of this is in place:
 
 Nothing is stored: no questions, no answers. Logs carry timings and counts only.
 
+### Search inside documents
+
+The Documents page also searches what documents say ("Search inside documents").
+It needs llc-manager connected and items 3 and 4 above (the embedding service, the
+vector store and an index), but no chat model, and it shows for every signed-in
+person whatever `CHAT_ENABLED_FOR` says. Each person may search ten times a minute
+and a hundred times an hour, one search at a time, and a search that takes longer
+than 15 seconds is answered with a sentence. These figures are fixed in
+`app/document_search.py`.
+
+The words searched for are in the page address. The portal's own request log drops
+them; check that the reverse proxy's access log drops query strings too.
+
+During the test session, search for words found on tax forms and bank letters and
+read the excerpts for identifying numbers that were not hidden.
+
 ### Per-user rate limits
 
 Each signed-in person is limited in the portal itself, in memory, keyed by the
