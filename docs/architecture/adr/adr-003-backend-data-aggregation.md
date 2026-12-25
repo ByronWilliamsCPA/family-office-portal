@@ -388,17 +388,21 @@ Running the jobs:
   none, and nothing new is scheduled during shutdown. Manual triggers are not
   retried.
 - A response body must finish within six times `BACKEND_TIMEOUT_SECONDS` of its
-  headers arriving and stay under 32 MiB.
+  headers arriving and stay under 32 MiB. The size is counted as received, so
+  the request asks for an uncompressed answer.
 
 What a refresh stores:
 
 - When several pages hold fewer different rows than the announced total, the
-  list is read once more, then the refresh fails and keeps the old cache.
+  list is read once more. A second read with the same IDs and total means the
+  backend itself repeats a row, so the list is accepted. Reads that differ
+  mean rows are moving, so the refresh fails and keeps the old cache.
 - A pulled dataset is as fresh as its last successful refresh, recorded in
   `dataset_refresh`. The `fetched_at` columns stay, and are used until a record
   exists. Balances keep the per-provider rule.
 - An entity without a usable ID or name is skipped and counted in the log. An
-  answer with no usable entity fails and keeps the old cache.
+  answer with no usable entity fails and keeps the old cache. The same applies
+  to documents and their ID and title. An empty list is still an update.
 - Every failure is recorded. An error the code does not expect is recorded by
   its class name only. Each run records how long it took.
 
@@ -426,6 +430,10 @@ while it runs, so cached pages stay readable when the disk is full.
   homelab-infra that an alert rule exists.
 - #ASSUME: timing: a whole page or summary arrives within the body time limit.
   #VERIFY in `refresh_log` after the first real refreshes.
-- A backend that always returns the same ID twice across pages now fails the
-  refresh instead of caching the duplicate.
+- #ASSUME: data integrity: each backend orders its list without ties. An order
+  that repeats one row and drops another in the same way on every read cannot
+  be told from a real duplicate, and the dropped row leaves the cache.
+  #VERIFY with each backend.
+- A backend or proxy that compresses although asked not to can expand past the
+  size limit.
 - The retry count and schedule live in memory, so a restart starts them again.
