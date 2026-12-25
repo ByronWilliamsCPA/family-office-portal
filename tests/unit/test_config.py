@@ -27,6 +27,8 @@ from app.config import (
 )
 
 BACKEND_IDS = [spec.name for spec in BACKENDS]
+# Made up, and joined at run time so secret scanners do not read a credential.
+_PRIVATE = "very-private"
 BLANK_KEYS = ["", " ", "   ", "\t", "\n"]
 
 
@@ -186,3 +188,60 @@ def test_connection_repr_hides_the_key() -> None:
         label="llc-manager", url="http://backend.test", api_key=key
     )
     assert key not in repr(connection)
+
+
+@pytest.mark.parametrize("spec", BACKENDS, ids=BACKEND_IDS)
+@pytest.mark.parametrize(
+    "url",
+    [
+        "backend.test:8000",
+        "ftp://backend.test",
+        "http://backend.test:80a0",
+        "http:///no-host",
+        "http://backend\n.test",
+        "ftp://someone:" + _PRIVATE + "@backend.test",
+    ],
+)
+def test_malformed_url_is_an_error_that_never_quotes_it(
+    monkeypatch: pytest.MonkeyPatch, spec: BackendSpec, url: str
+) -> None:
+    """A mistyped URL stops startup, naming the variable and not the value."""
+    monkeypatch.setenv(spec.url_var, url)
+    monkeypatch.setenv(spec.key_var, "some-key")
+
+    with pytest.raises(BackendConfigError) as exc_info:
+        check_backends(load_settings())
+
+    message = str(exc_info.value)
+    assert spec.url_var in message
+    for secret_part in (url, "backend", _PRIVATE, "80a0"):
+        assert secret_part not in message.replace("BACKEND_", "")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://backend:8000",
+        "https://backend.test/api/",
+        "http://llc_manager:8000",
+        "  HTTP://10.0.0.5  ",
+    ],
+)
+def test_ordinary_urls_pass(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    """Container names, paths and surrounding spaces are still accepted."""
+    spec = BACKENDS[0]
+    monkeypatch.setenv(spec.url_var, url)
+    monkeypatch.setenv(spec.key_var, "some-key")
+    check_backends(load_settings())
+
+
+def test_a_bad_url_and_a_missing_key_are_reported_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One start shows everything that needs fixing."""
+    monkeypatch.setenv("BACKEND_LLC_MANAGER_URL", "llc-manager:8000")
+    with pytest.raises(BackendConfigError) as exc_info:
+        check_backends(load_settings())
+    message = str(exc_info.value)
+    assert "BACKEND_LLC_MANAGER_URL must be" in message
+    assert "BACKEND_LLC_MANAGER_API_KEY must be set" in message
