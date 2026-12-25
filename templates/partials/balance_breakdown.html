@@ -39,6 +39,10 @@
     <canvas aria-hidden="true"></canvas>
   </div>
   {% endif %}
+  {# Beside the chart, where a sudden step is seen; the table follows. #}
+  {% if changes %}
+  <p class="text-slate-600 mb-2">The list of accounts changed {% if changes | length == 1 %}on {{ changes[-1] | friendly_date }}, so totals before and after that day{% else %}{{ changes | length }} times, most recently on {{ changes[-1] | friendly_date }}, so totals before and after those days{% endif %} do not cover the same accounts.</p>
+  {% endif %}
   <details>
     <summary class="cursor-pointer py-2 text-blue-800 underline">Show the totals day by day</summary>
     <table class="w-full text-left mt-3">
@@ -57,9 +61,6 @@
       </tbody>
     </table>
   </details>
-  {% if changes %}
-  <p class="text-slate-600 mt-2">The list of accounts changed {% if changes | length == 1 %}on {{ changes[-1] | friendly_date }}, so totals before and after that day{% else %}{{ changes | length }} times, most recently on {{ changes[-1] | friendly_date }}, so totals before and after those days{% endif %} do not cover the same accounts.</p>
-  {% endif %}
 </section>
 {% endif %}
 {%- endmacro %}

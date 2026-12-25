@@ -19,8 +19,8 @@
 {% if documents %}
 <ul class="divide-y divide-stone-200 bg-white rounded-xl border border-stone-200">
   {% for doc in documents %}
-  <li class="px-5 py-2 flex justify-between gap-4">
-    <a class="inline-block py-2 text-blue-800 underline" href="{{ doc['id'] | document_url }}">{{ doc['name'] }}</a>
+  <li class="px-5 py-2 flex flex-wrap justify-between gap-x-4">
+    <a class="min-w-0 grow basis-56 break-words py-2 text-blue-800 underline" href="{{ doc['id'] | document_url }}">{{ doc['name'] }}</a>
     <a class="inline-block py-2 text-blue-800 underline" href="{{ doc['id'] | document_url('download') }}">Download</a>
   </li>
   {% endfor %}
@@ -28,5 +28,5 @@
 {% else %}
 <p class="text-slate-600">No documents for this entity yet.</p>
 {% endif %}
-{{ freshness(documents_updated, documents_stale) }}
+<div class="mt-2">{{ freshness(documents_updated, documents_stale) }}</div>
 {% endblock %}

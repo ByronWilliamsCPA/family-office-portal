@@ -19,6 +19,7 @@ import pytest
 
 from app.config import local_today
 from app.templating import friendly_date
+from tests.unit.chat_fakes import random_key, write_instructions
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -424,3 +425,43 @@ async def test_trend_has_no_note_while_the_accounts_stay_the_same(
     _history(db, 1, "pp:a", cents=900_000)
     _history(db, 1, "pp:euro", currency="EUR")
     assert ACCOUNTS_CHANGED not in await _html(client, "/finances")
+
+
+# --------------------------------------------------------------------------- #
+# Home: what comes first
+# --------------------------------------------------------------------------- #
+
+
+async def test_home_sections_are_in_order_of_importance(
+    client: httpx.AsyncClient, db: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Money and deadlines first, then documents, questions and the details."""
+    monkeypatch.setenv("LLM_BASE_URL", "http://chat.test")
+    monkeypatch.setenv("LLM_API_KEY", random_key())
+    monkeypatch.setenv("CHAT_INSTRUCTIONS_PATH", str(write_instructions(tmp_path)))
+    _account(db, "xero:a", None)
+    _history(db, 1, "xero:a")
+    html = await _html(client, "/")
+    headings = re.findall(r'<h2 id="([a-z]+)-heading"', html)
+    assert headings == [
+        "totals",
+        "upcoming",
+        "recent",
+        "chat",
+        "held",
+        "trend",
+        "sources",
+    ]
+    assert html.index(ASK_LINK) < html.index('id="totals-heading"')
+
+
+async def test_ask_link_shows_only_when_a_question_can_be_asked(
+    client: httpx.AsyncClient, db: Path, viewer_headers: dict[str, str]
+) -> None:
+    """No link when the panel is hidden, or cannot answer yet."""
+    del db
+    admin = await _html(client, "/")
+    assert "Answers to questions will appear here" in admin
+    assert ASK_LINK not in admin
+    viewer = await client.get("/", headers=viewer_headers)
+    assert "chat-heading" not in viewer.text
