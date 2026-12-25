@@ -320,11 +320,12 @@ async def test_leaving_during_the_search_never_asks_the_model(
 
 
 @pytest.mark.parametrize("moment", ["as-the-answer-arrives", "while-it-is-sent"])
-async def test_leaving_once_the_answer_is_ready_is_harmless(  # noqa: PLR0913, PLR0917  # fixtures
+async def test_leaving_once_the_answer_is_ready_is_harmless(  # noqa: PLR0913  # fixtures
     app: Any,  # noqa: ANN401
     admin_headers: dict[str, str],
     searcher: FakeSearcher,
     limiter: ChatLimiter,
+    *,
     monkeypatch: pytest.MonkeyPatch,
     moment: str,
 ) -> None:

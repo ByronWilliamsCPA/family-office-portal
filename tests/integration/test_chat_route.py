@@ -1021,11 +1021,12 @@ async def test_admin_source_links_only_lead_to_documents_the_portal_holds(
 
 @pytest.mark.parametrize("role", ["admin", "viewer"])
 @pytest.mark.usefixtures("chat_env")
-async def test_sources_are_named_and_dated_as_the_documents_page_has_them(  # noqa: PLR0913, PLR0917  # fixtures plus the role
+async def test_sources_are_named_and_dated_as_the_documents_page_has_them(  # noqa: PLR0913  # fixtures plus the role
     client: AsyncClient,
     viewer_headers: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
     model: FakeModel,
+    *,
     tmp_db_path: Path,
     role: str,
 ) -> None:
@@ -1210,11 +1211,12 @@ async def test_a_cash_question_shows_the_cash_total_not_all_accounts(
     ],
 )
 @pytest.mark.usefixtures("chat_env")
-async def test_a_balance_question_still_gets_figures_when_a_service_is_down(  # noqa: PLR0913, PLR0917  # fixtures plus two parameters
+async def test_a_balance_question_still_gets_figures_when_a_service_is_down(  # noqa: PLR0913  # fixtures plus two parameters
     client: AsyncClient,
     model: FakeModel,
     searcher: FakeSearcher,
     monkeypatch: pytest.MonkeyPatch,
+    *,
     tmp_db_path: Path,
     broken: str,
     message: str,

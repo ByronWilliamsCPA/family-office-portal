@@ -60,6 +60,7 @@ body limit is not lower than this one, or users get a proxy error page.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -197,30 +198,24 @@ async def _while_connected(
 
     Returns:
         ChatOutcome | None: The answer, or None when nobody is left to read it.
-
-    Raises:
-        Exception: Whatever ``answer`` raised.
     """
-    outcome: ChatOutcome | None = None
-    failure: Exception | None = None
-    async with anyio.create_task_group() as tasks:
+    left = anyio.CancelScope()
 
-        async def watch() -> None:
-            while (await request.receive())["type"] != "http.disconnect":
-                pass
-            tasks.cancel_scope.cancel()
+    async def watch() -> None:
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+        left.cancel()
 
-        tasks.start_soon(watch)
-        try:
-            outcome = await answer()
-        except Exception as exc:  # noqa: BLE001  # raised again below
-            failure = exc
-        tasks.cancel_scope.cancel()
-    if failure is not None:
-        # Raised outside the group, so callers see the error itself and not a
-        # group holding it.
-        raise failure
-    return outcome
+    # A plain task, not a task group, so an error from the answer reaches the
+    # caller as itself.
+    watcher = asyncio.create_task(watch())
+    try:
+        with left:
+            return await answer()
+        return None
+    finally:
+        watcher.cancel()
+        await asyncio.wait([watcher])
 
 
 async def _outcome(
