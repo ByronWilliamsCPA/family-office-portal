@@ -374,13 +374,26 @@ def _get_json(
     return response.json()
 
 
+# Errors this module expects from a fetch or a write. Their own text is safe to
+# keep; any other error's text may hold anything, so only its class is kept.
+_DESCRIBED_ERRORS = (
+    RefreshInterruptedError,
+    ValueError,
+    TypeError,
+    KeyError,
+    sqlite3.Error,
+)
+
+
 def failure_message(exc: Exception) -> str:
     """Return the text stored for a failed refresh, with no backend address.
 
     ``httpx`` error text carries the full request URL (an internal host and
     path) and connect errors can carry a host name; admins see this text on
     ``/admin/refresh-status``, so only the error type and an HTTP status are
-    kept for those.
+    kept for those. An encoding error quotes a character of what was being
+    sent, which may be the key, and an unforeseen error may quote anything,
+    so both are kept as the type alone.
 
     Args:
         exc (Exception): The error that stopped the refresh.
@@ -391,7 +404,9 @@ def failure_message(exc: Exception) -> str:
     name = type(exc).__name__
     if isinstance(exc, httpx.HTTPStatusError):
         return f"{name}: HTTP {exc.response.status_code}"
-    if isinstance(exc, httpx.HTTPError):
+    if isinstance(exc, httpx.HTTPError | UnicodeError):
+        return name
+    if not isinstance(exc, _DESCRIBED_ERRORS):
         return name
     return f"{name}: {exc}"
 
@@ -417,7 +432,8 @@ def _read_pages(
     params: dict[str, Any] = {"page": 1, "size": _PAGE_SIZE}
     payload: object = _get_json(client, url, params, budget)
     if isinstance(payload, list):
-        rows = [dict(item) for item in cast("list[dict[str, Any]]", payload)]
+        # Each writer decides what to do with an item that is not an object.
+        rows = list(cast("list[dict[str, Any]]", payload))
         return rows, len(rows), 1
     if not isinstance(payload, dict) or "items" not in payload:
         msg = "Unexpected payload shape"
@@ -580,13 +596,7 @@ def _refresh_once(
             headers=headers,
         ) as client:
             payload = fetch(client, connection.url.rstrip("/"), budget)
-    except (
-        httpx.HTTPError,
-        RefreshInterruptedError,
-        ValueError,
-        TypeError,
-        KeyError,
-    ) as exc:
+    except Exception as exc:  # noqa: BLE001  # every run must leave a record
         logger.warning("refresh_failed", service=service, error=type(exc).__name__)
         _record(service, "error", message=failure_message(exc))
         if _backend_unavailable(exc) and not budget.waited:
@@ -609,11 +619,11 @@ def _refresh_once(
                     )
             finally:
                 conn.close()
-    except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:
+    except Exception as exc:  # noqa: BLE001  # every run must leave a record
         logger.warning(
             "refresh_write_failed", service=service, error=type(exc).__name__
         )
-        _record(service, "error", message=f"{type(exc).__name__}: {exc}")
+        _record(service, "error", message=failure_message(exc))
         return RefreshOutcome.NOT_REFRESHED
     logger.info("refresh_succeeded", service=service, rows=count)
     _record(service, "success", rows=count)
@@ -625,11 +635,60 @@ def _refresh_once(
 # --------------------------------------------------------------------------- #
 
 
+def _entity_identity(item: object) -> tuple[str, str] | None:
+    """Return an entity's ID and name, or None when it cannot be listed.
+
+    Args:
+        item (object): One element of the entities answer.
+
+    Returns:
+        tuple[str, str] | None: ID as text and display name, or None when the
+        item is not an object or either is missing or blank.
+    """
+    if not isinstance(item, dict):
+        return None
+    record = cast("dict[str, Any]", item)
+    raw = record.get("id")
+    name = record.get("name") or record.get("legal_name")
+    if isinstance(raw, bool) or not isinstance(raw, str | int):
+        return None
+    if not str(raw).strip() or not isinstance(name, str) or not name.strip():
+        return None
+    return str(raw), name
+
+
 def _write_entities(
     conn: sqlite3.Connection, items: list[dict[str, Any]], fetched_at: str
 ) -> int:
+    """Replace the cached entities, skipping any item that cannot be listed.
+
+    One incomplete record upstream must not freeze every entity at its old
+    values. An answer with no usable item at all is a changed contract, not an
+    empty estate, so it fails and keeps the cache.
+
+    Args:
+        conn (sqlite3.Connection): Open connection inside a transaction.
+        items (list[dict[str, Any]]): Items from the entities endpoint.
+        fetched_at (str): ISO 8601 refresh time.
+
+    Returns:
+        int: Number of entities written.
+
+    Raises:
+        ValueError: If there are items and none is usable.
+    """
+    usable = [
+        (identity, item)
+        for item in items
+        if (identity := _entity_identity(item)) is not None
+    ]
+    if len(usable) < len(items):
+        logger.warning("entities_skipped", count=len(items) - len(usable))
+        if not usable:
+            msg = "No usable entity in the answer"
+            raise ValueError(msg)
     conn.execute("DELETE FROM entities")
-    for item in items:
+    for (entity_id, name), item in usable:
         compliance = parse_compliance(item)
         active = item.get("is_active")
         status = item.get("status") or (
@@ -639,8 +698,8 @@ def _write_entities(
             "INSERT INTO entities (id, name, type, state, agent, status, next_date, "
             "compliance_status, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                str(item["id"]),
-                item.get("name") or item["legal_name"],
+                entity_id,
+                name,
                 item.get("type") or item.get("entity_type"),
                 item.get("state") or item.get("formation_state"),
                 item.get("agent") or compliance.agent,
@@ -650,7 +709,7 @@ def _write_entities(
                 fetched_at,
             ),
         )
-    return len(items)
+    return len(usable)
 
 
 def refresh_entities() -> RefreshOutcome:
