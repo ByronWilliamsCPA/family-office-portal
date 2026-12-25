@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Byron Williams
 # SPDX-License-Identifier: MIT
-"""An expired sign-in and the scripts that may run.
+"""An expired sign-in, the scripts that may run, and the refused page.
 
 Real browser at 1024x768. Opt-in: run with ``pytest -m e2e --no-cov``.
 """
@@ -11,7 +11,10 @@ import re
 from typing import TYPE_CHECKING
 
 import pytest
+from axe_playwright_python.sync_playwright import Axe
 from playwright.sync_api import expect
+
+from tests.e2e.conftest import SCREENSHOT_DIR
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -25,6 +28,13 @@ pytestmark = pytest.mark.e2e
 POLICY = "Example Insurance Policy.pdf"
 # On the sign-in host named by the test issuer, which form posts may reach.
 SIGN_IN_PAGE = "https://auth.test/if/flow/sign-in"
+MIN_TARGET_PX = 44
+
+
+def _sign_in(cp: ConsolePage, portal: PortalServer, *, admin: bool | None) -> None:
+    """Change who the browser is signed in as; ``None`` signs out."""
+    headers = {} if admin is None else {"X-authentik-jwt": portal.token(admin=admin)}
+    cp.page.context.set_extra_http_headers(headers)
 
 
 def _search_box(page: Page) -> object:
@@ -160,3 +170,44 @@ def test_every_script_the_pages_use_is_allowed(
     for path in ("/finances", "/portfolio", "/entities", "/entities/ent-alpha"):
         page.goto(f"{portal.base_url}{path}", wait_until="load")
         assert _violations(page) == [], path
+
+
+# --------------------------------------------------------------------------- #
+# The refused page
+# --------------------------------------------------------------------------- #
+
+
+def test_a_refused_request_shows_a_readable_page(
+    open_page: Callable[..., ConsolePage], portal: PortalServer
+) -> None:
+    """Signed out, the page says what may help and links to the home page."""
+    cp = open_page()
+    page = cp.page
+    _sign_in(cp, portal, admin=None)
+    response = page.goto(f"{portal.base_url}/documents")
+    assert response is not None
+    assert response.status == 403
+    expect(page.locator("h1")).to_be_visible()
+    expect(page.locator("main")).to_contain_text("sign in")
+    link = page.get_by_role("link", name="Go to the home page")
+    expect(link).to_have_attribute("href", "/")
+    box = link.bounding_box()
+    assert box is not None
+    assert min(box["width"], box["height"]) >= MIN_TARGET_PX, box
+    assert page.evaluate("document.documentElement.scrollWidth") <= 1024
+    serious = [
+        v["id"]
+        for v in Axe().run(page).response["violations"]
+        if v["impact"] in {"serious", "critical"}
+    ]
+    assert serious == []
+    SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=str(SCREENSHOT_DIR / "refused.png"), full_page=True)
+    words = page.inner_text("body")
+
+    # A Viewer on an admin page reads exactly the same words.
+    _sign_in(cp, portal, admin=False)
+    response = page.goto(f"{portal.base_url}/admin/manual-marks")
+    assert response is not None
+    assert response.status == 403
+    assert page.inner_text("body") == words
