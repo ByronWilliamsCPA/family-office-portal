@@ -22,6 +22,8 @@ if TYPE_CHECKING:
     from starlette.requests import Request
     from starlette.responses import Response
 
+_NOT_AVAILABLE = "Not available"
+
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -85,13 +87,13 @@ def money(value: Decimal | float | str | None) -> str:
         finite number.
     """
     if value is None:
-        return "Not available"
+        return _NOT_AVAILABLE
     try:
         amount = Decimal(str(value)).quantize(Decimal(1), rounding=ROUND_HALF_EVEN)
     except InvalidOperation:
-        return "Not available"
+        return _NOT_AVAILABLE
     if not amount.is_finite():
-        return "Not available"
+        return _NOT_AVAILABLE
     sign = "-" if amount < 0 else ""
     return f"{sign}${abs(amount):,}"
 
