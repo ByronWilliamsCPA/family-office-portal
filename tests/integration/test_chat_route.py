@@ -199,7 +199,8 @@ async def test_admin_sees_the_chat_panel_on_home(client: AsyncClient) -> None:
         response = await ac.get("/")
     assert 'id="chat-heading"' in response.text
     assert 'hx-post="/chat/ask"' in response.text
-    assert 'action="/chat/ask"' in response.text
+    # Without JavaScript the reply opens at the panel, not at the top of Home.
+    assert 'action="/chat/ask#chat-heading"' in response.text
 
 
 @pytest.mark.usefixtures("chat_env")
@@ -247,6 +248,25 @@ async def test_panel_says_not_connected_when_a_setting_is_missing(
         response = await ac.get("/")
     assert "Not connected yet. Answers to questions will appear" in response.text
     assert 'hx-post="/chat/ask"' not in response.text
+
+
+@pytest.mark.usefixtures("chat_env")
+async def test_reopening_the_answer_address_goes_home(client: AsyncClient) -> None:
+    """A bookmarked or reopened answer tab lands on Home, not on an error."""
+    async with client as ac:
+        response = await ac.get("/chat/ask")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+
+
+@pytest.mark.usefixtures("chat_env")
+async def test_the_answer_address_is_hidden_from_roles_without_chat(
+    client: AsyncClient, viewer_headers: dict[str, str]
+) -> None:
+    """Reading the address says no more than posting to it does."""
+    async with client as ac:
+        response = await ac.get("/chat/ask", headers=viewer_headers)
+    assert response.status_code == 404
 
 
 async def test_panel_says_not_connected_when_document_search_is_off(

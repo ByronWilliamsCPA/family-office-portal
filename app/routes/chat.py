@@ -5,7 +5,8 @@
 Chat is a panel on the Home page, not a sixth section. A question is posted
 to ``/chat/ask``. With HTMX the route returns one answer fragment that the
 page appends below earlier answers; without JavaScript it returns the whole
-Home page with the answer. Earlier answers live only in the page.
+Home page with the answer. Earlier answers live only in the page, so a ``GET``
+of that address goes back to Home.
 
 This route is a bounded exception to the cached-read rule (ADR-009): it
 searches and calls the chat model while serving a request, alongside the
@@ -66,7 +67,7 @@ from typing import TYPE_CHECKING, Any
 import anyio
 import structlog
 from fastapi import APIRouter, HTTPException, Request, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
@@ -374,6 +375,35 @@ async def _read_and_answer(request: Request, ticket: Ticket) -> ChatOutcome | No
         # Starlette's base class, not FastAPI's.
         ticket.refund()
         raise
+
+
+@router.get(
+    "/ask",
+    summary="Send a reopened answer page back to Home",
+    response_class=RedirectResponse,
+    status_code=status.HTTP_303_SEE_OTHER,
+    responses={404: {"description": "Chat is not enabled for this role"}},
+)
+async def reopen(request: Request) -> Response:
+    """Redirect to Home: an answer is shown once and never stored.
+
+    Without JavaScript the answer page has this address, so a reopened or
+    bookmarked tab asks for it again.
+
+    Authentication: Admin, or Viewer when ``CHAT_ENABLED_FOR`` is ``all``.
+
+    Args:
+        request (Request): Current request.
+
+    Returns:
+        Response: A 303 to the Home page.
+
+    Raises:
+        HTTPException: 404 when chat is not enabled for the caller's role.
+    """
+    if not load_chat_settings().allows(is_admin=is_admin(request)):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    return RedirectResponse("/", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.post(

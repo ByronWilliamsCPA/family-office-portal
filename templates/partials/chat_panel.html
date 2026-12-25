@@ -7,7 +7,8 @@
    hidden "not available" sentence. A "too many questions" reply (status 429)
    carries its own plain sentence, so the section below lets HTMX show it
    instead of treating it as a failure; the question stays in the box.
-   Nothing is stored. #}
+   Nothing is stored. The form's plain address ends in the panel's anchor, so
+   without JavaScript the reply opens at the answer, not at the top. #}
 <section class="bg-white rounded-xl border border-stone-200 p-6 md:col-span-2" aria-labelledby="chat-heading"
          hx-on::before-swap="if (event.detail.xhr.status === 429) { event.detail.shouldSwap = true; event.detail.isError = false; }">
   <h2 id="chat-heading" class="text-xl font-semibold mb-2">Ask a question</h2>
@@ -19,7 +20,7 @@
     {% if chat_outcome %}{% with outcome = chat_outcome %}{% include "partials/chat_turn.html" %}{% endwith %}{% endif %}
   </div>
   <p id="chat-problem" class="mt-4 text-amber-800" role="alert" hidden>The question could not be sent or answered. Your question is still in the box. If you added a picture, check that it is under 10 MB, then try again.</p>
-  <form class="mt-4 space-y-3" method="post" action="/chat/ask" enctype="multipart/form-data"
+  <form class="mt-4 space-y-3" method="post" action="/chat/ask#chat-heading" enctype="multipart/form-data"
         hx-post="/chat/ask" hx-encoding="multipart/form-data" hx-target="#chat-turns" hx-swap="beforeend"
         hx-disabled-elt="find button"
         hx-on::before-request="document.getElementById('chat-problem').hidden = true"
@@ -28,11 +29,11 @@
         hx-on:chat-answered="this.reset()">
     <label for="chat-question" class="block font-medium">Your question</label>
     <textarea id="chat-question" name="question" rows="3" maxlength="1000" required
-              class="w-full rounded-lg border border-stone-300 p-3"></textarea>
+              class="w-full rounded-lg border border-slate-500 p-3"></textarea>
     <label for="chat-image" class="block font-medium">Add a picture (optional)</label>
-    <input id="chat-image" name="image" type="file" class="block w-full min-h-11 py-2" accept="image/jpeg,image/png,image/webp,image/gif,image/bmp">
+    <input id="chat-image" name="image" type="file" class="block w-full min-h-11 py-2 file:min-h-11 file:mr-4 file:px-4 file:py-2 file:rounded-lg file:border file:border-solid file:border-slate-500 file:bg-white" accept="image/jpeg,image/png,image/webp,image/gif,image/bmp">
     <div class="flex items-center gap-4">
-      <button type="submit" class="px-5 py-2 rounded-lg bg-slate-800 text-white">Ask</button>
+      <button type="submit" class="px-5 py-2 rounded-lg bg-slate-800 text-white disabled:opacity-50">Ask</button>
       <span class="htmx-indicator text-slate-600">Working on it. This can take up to a minute.</span>
     </div>
   </form>
