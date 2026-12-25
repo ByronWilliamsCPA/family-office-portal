@@ -14,7 +14,7 @@ from app.balances import from_cents
 from app.chat.service import chat_panel_state
 from app.config import local_today
 from app.db import get_connection
-from app.entity_status import entity_view
+from app.entity_status import State, entity_view, is_closed
 from app.models import MANUAL_MARK_SOURCE
 
 if TYPE_CHECKING:
@@ -195,6 +195,18 @@ PEOPLE_KINDS = frozenset({"individual", "household"})
 _MIN_CHART_POINTS = 2
 
 
+def is_person(row: Any) -> bool:  # noqa: ANN401  # sqlite3.Row or mapping
+    """Return True for a person or a household: an owner, not an entity.
+
+    Args:
+        row (Any): Entity row or view with a ``type`` column.
+
+    Returns:
+        bool: True when the type is one of ``PEOPLE_KINDS``.
+    """
+    return str(row["type"] or "").strip().lower() in PEOPLE_KINDS
+
+
 def source_label(source: str) -> str:
     """Return a plain-English name for a balance feed.
 
@@ -270,6 +282,62 @@ async def balance_breakdown() -> dict[str, Any]:
 _UPCOMING_LIMIT = 5
 _RECENT_LIMIT = 5
 
+# Listed under Coming up even without a date: something is waiting.
+_NEEDS_ATTENTION = frozenset({State.OVERDUE, State.DUE_SOON})
+
+
+def _state(view: dict[str, Any]) -> State | None:
+    """Return the state of an entity view's status label, if it has one."""
+    label = view["status_label"]
+    return None if label is None else label.state
+
+
+def _urgency(view: dict[str, Any]) -> tuple[int, str]:
+    """Sort key: overdue, then due soon with no date, then everything by date.
+
+    An empty date sorts before any date, so an overdue entity with no date
+    leads the list instead of falling off the end of it.
+    """
+    next_date = str(view["next_date"] or "")
+    state = _state(view)
+    if state is State.OVERDUE:
+        return (0, next_date)
+    if state is State.DUE_SOON and not next_date:
+        return (1, next_date)
+    return (2, next_date)
+
+
+# #ASSUME: external resource: llc-manager reports "current" only when nothing
+# is due within its 60 day window, so "current" on every open entity is the one
+# ground for telling the family that nothing is due.
+# #VERIFY: confirm against llc-manager's compliance service before this is
+# relied on (see ``app.entity_status``).
+def coming_up(
+    views: list[dict[str, Any]], *, stale: bool
+) -> tuple[list[dict[str, Any]], bool]:
+    """Pick the Coming up entries and say whether nothing is due soon.
+
+    Args:
+        views (list[dict[str, Any]]): Entity views, without people.
+        stale (bool): True when the entity data is older than its threshold.
+
+    Returns:
+        tuple[list[dict[str, Any]], bool]: The entities with a date, or overdue
+        or due soon without one, most urgent first; and True only when the
+        data is fresh and every open and every listed entity reports current.
+    """
+    listed = sorted(
+        (v for v in views if v["next_date"] or _state(v) in _NEEDS_ATTENTION),
+        key=_urgency,
+    )
+    open_views = [v for v in views if not is_closed(v)]
+    nothing_due = (
+        not stale
+        and bool(open_views)
+        and all(_state(v) is State.CURRENT for v in (*open_views, *listed))
+    )
+    return listed, nothing_due
+
 
 async def home_context(request: Request) -> dict[str, Any]:
     """Build the Home page context: balances, dates, documents and chat state.
@@ -280,18 +348,24 @@ async def home_context(request: Request) -> dict[str, Any]:
     Returns:
         dict[str, Any]: Template values for ``pages/home.html``.
     """
-    entities = [entity_view(row) for row in await cache.get_entities()]
-    upcoming = sorted(
-        (e for e in entities if e["next_date"]),
-        key=lambda e: str(e["next_date"]),
-    )[:_UPCOMING_LIMIT]
+    # Freshness is read before the rows: a refresh landing between the two
+    # reads can then only make new rows look old, never old rows look new.
+    entity_state = await freshness("entities")
+    upcoming, nothing_due = coming_up(
+        [entity_view(row) for row in await cache.get_entities() if not is_person(row)],
+        stale=entity_state["stale"],
+    )
     admin = include_confidential(request)
     documents = await cache.get_documents(include_confidential=admin)
     recent = sorted(documents, key=lambda d: str(d["added_at"] or ""), reverse=True)[
         :_RECENT_LIMIT
     ]
     return {
-        "upcoming": upcoming,
+        "upcoming": upcoming[:_UPCOMING_LIMIT],
+        "more_upcoming": len(upcoming[_UPCOMING_LIMIT:]),
+        "nothing_due": nothing_due,
+        "entities_updated": entity_state["updated"],
+        "entities_stale": entity_state["stale"],
         "recent_documents": recent,
         "chat": await chat_panel_state(is_admin=is_admin(request)),
         **(await balances_summary()),

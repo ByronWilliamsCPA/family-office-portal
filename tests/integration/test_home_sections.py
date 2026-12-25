@@ -1,0 +1,253 @@
+# SPDX-FileCopyrightText: 2026 Byron Williams
+# SPDX-License-Identifier: MIT
+"""What Home, Finances and Entities claim must match what the portal knows.
+
+Everything is made up. Rows are seeded straight into the cache, as the refresh
+and intake jobs would write them, and dates are relative to today's date in
+the display zone (UTC in tests).
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
+
+import pytest
+
+from app.config import local_today
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import httpx
+
+NOTHING_DUE = "Nothing is due soon."
+CANNOT_TELL = "No due dates are on file, so this page cannot tell you what is due."
+NOT_INCLUDED = "The home, vehicles, and loans are not included yet."
+OUT_OF_DATE = "This may be out of date."
+ACCOUNTS_CHANGED = "The list of accounts changed"
+ASK_LINK = 'href="#chat-heading"'
+
+
+def _day(offset: int) -> str:
+    return (local_today() + timedelta(days=offset)).isoformat()
+
+
+def _entity(  # noqa: PLR0913  # one row; every fact after the name is optional
+    path: Path,
+    name: str,
+    *,
+    compliance: str | None = None,
+    next_date: str | None = None,
+    kind: str | None = "llc",
+    status: str | None = "active",
+    agent: str | None = None,
+    hours_ago: int = 1,
+) -> str:
+    """Store one entity and return its id, which is made from the name."""
+    entity_id = name.lower().replace(" ", "-")
+    fetched = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(
+            "INSERT INTO entities (id, name, type, agent, status, next_date, "
+            "compliance_status, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                entity_id,
+                name,
+                kind,
+                agent,
+                status,
+                next_date,
+                compliance,
+                fetched.isoformat(),
+            ),
+        )
+    return entity_id
+
+
+def _document(path: Path, name: str, entity_id: str, *, hours_ago: int = 1) -> None:
+    fetched = datetime.now(timezone.utc) - timedelta(hours=hours_ago)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(
+            "INSERT INTO documents (id, name, category, entity_id, added_at, "
+            "fetched_at) VALUES (?, ?, 'Legal', ?, '2026-01-01', ?)",
+            (name, name, entity_id, fetched.isoformat()),
+        )
+
+
+def _account(path: Path, account_id: str, owner: str | None) -> None:
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(
+            "INSERT INTO account_balances (account_id, account_name, entity_id, "
+            "category, source, value_cents, as_of, fetched_at) VALUES "
+            "(?, 'Example Account', ?, 'Cash', 'xero_bank', 500000, ?, ?)",
+            (account_id, owner, _day(0), datetime.now(timezone.utc).isoformat()),
+        )
+
+
+def _history(
+    path: Path, days_ago: int, *accounts: str, currency: str = "USD", cents: int = 100
+) -> None:
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.executemany(
+            "INSERT INTO balances_daily (date, account_id, entity_id, category, "
+            "value_cents, as_of, currency) VALUES (?, ?, NULL, 'Cash', ?, ?, ?)",
+            [
+                (_day(-days_ago), account, cents, _day(-days_ago), currency)
+                for account in accounts
+            ],
+        )
+
+
+async def _html(client: httpx.AsyncClient, path: str) -> str:
+    response = await client.get(path)
+    assert response.status_code == 200, path
+    return response.text
+
+
+def _section(html: str, heading_id: str) -> str:
+    """Return the HTML from a heading to the end of its section."""
+    start = html.index(f'id="{heading_id}"')
+    return html[start : html.index("</section>", start)]
+
+
+def _words(html: str) -> str:
+    """Return the visible words with single spaces."""
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)).strip()
+
+
+@pytest.fixture
+def db(tmp_db_path: Path, portal_env: dict[str, str]) -> Path:
+    """Return the cache file once the schema exists."""
+    del portal_env
+    return tmp_db_path
+
+
+# --------------------------------------------------------------------------- #
+# Coming up: the sentence matches what is known
+# --------------------------------------------------------------------------- #
+
+
+async def test_never_fetched_does_not_claim_nothing_is_due(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """Before the first refresh Home says it cannot tell, and why."""
+    del db
+    section = _section(await _html(client, "/"), "upcoming-heading")
+    assert NOTHING_DUE not in section
+    assert CANNOT_TELL in section
+    assert "Not updated yet" in section
+
+
+@pytest.mark.parametrize("compliance", [None, "unknown", "unrecognised", "suspended"])
+async def test_entities_without_dates_do_not_claim_nothing_is_due(
+    client: httpx.AsyncClient, db: Path, compliance: str | None
+) -> None:
+    """Entities with no date and no usable status are not good news."""
+    _entity(db, "Example Oak LLC", compliance=compliance)
+    section = _section(await _html(client, "/"), "upcoming-heading")
+    assert NOTHING_DUE not in section
+    assert CANNOT_TELL in section
+    assert "Last updated" in section
+
+
+async def test_all_current_and_fresh_says_nothing_is_due_soon(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """Every entity reported current: the reassurance and the dates both show."""
+    _entity(db, "Example Oak LLC", compliance="current", next_date=_day(200))
+    _entity(db, "Example Elm LLC", compliance="current", next_date=_day(100))
+    # Neither of these is a filing the family still has to make.
+    _entity(db, "Example Closed LLC", compliance="unknown", status="inactive")
+    _entity(db, "Example Person", kind="individual")
+    section = _section(await _html(client, "/"), "upcoming-heading")
+    assert NOTHING_DUE in section
+    assert CANNOT_TELL not in section
+    assert section.index("Example Elm LLC") < section.index("Example Oak LLC")
+    assert "Example Closed LLC" not in section
+
+
+@pytest.mark.parametrize(
+    ("compliance", "offset"),
+    [(None, 10), ("due_soon", 10), ("overdue", -10), ("suspended", 10), (None, None)],
+)
+async def test_one_entity_that_is_not_current_removes_the_reassurance(
+    client: httpx.AsyncClient, db: Path, compliance: str | None, offset: int | None
+) -> None:
+    """One entity that is due, overdue or not reported is enough to stay quiet."""
+    _entity(db, "Example Oak LLC", compliance="current", next_date=_day(200))
+    _entity(
+        db,
+        "Example Elm LLC",
+        compliance=compliance,
+        next_date=None if offset is None else _day(offset),
+    )
+    section = _section(await _html(client, "/"), "upcoming-heading")
+    assert NOTHING_DUE not in section
+    assert "Example Oak LLC" in section
+
+
+async def test_old_data_removes_the_reassurance(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """A status last checked days ago does not say what is due now."""
+    _entity(
+        db,
+        "Example Oak LLC",
+        compliance="current",
+        next_date=_day(20),
+        hours_ago=24 * 45,
+    )
+    section = _section(await _html(client, "/"), "upcoming-heading")
+    assert NOTHING_DUE not in section
+    assert "Example Oak LLC" in section
+    assert OUT_OF_DATE in section
+
+
+async def test_overdue_without_a_date_is_listed_first(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """Overdue comes first even with no date, then the dates in order."""
+    _entity(db, "Example Ash LLC", compliance="due_soon", next_date=_day(5))
+    _entity(db, "Example Birch LLC", compliance="due_soon")
+    _entity(db, "Example Cedar LLC", compliance="overdue", next_date=_day(-3))
+    _entity(db, "Example Zelkova LLC", compliance="overdue")
+    _entity(db, "Example Quiet LLC", compliance="unknown")
+    section = _section(await _html(client, "/"), "upcoming-heading")
+    names = re.findall(r"Example (\w+) LLC", section)
+    assert names == ["Zelkova", "Cedar", "Birch", "Ash"]
+    first = section[: section.index("Cedar")]
+    assert "Overdue" in first
+    assert "No date on file" in first
+    assert NOTHING_DUE not in section
+    assert CANNOT_TELL not in section
+
+
+async def test_a_long_list_says_how_many_more_there_are(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """Five entries show; the rest are counted and linked, never dropped."""
+    for number in range(8):
+        _entity(
+            db,
+            f"Example Number{number} LLC",
+            compliance="due_soon",
+            next_date=_day(number + 1),
+        )
+    section = _section(await _html(client, "/"), "upcoming-heading")
+    assert len(re.findall(r"Example Number\d LLC", section)) == 5
+    link = re.search(r'<a[^>]*href="/entities"[^>]*>([^<]+)</a>', section)
+    assert link is not None
+    assert link.group(1) == "See 3 more on the Entities page"
+
+
+async def test_a_short_list_has_no_more_link(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """With everything shown there is nothing more to offer."""
+    _entity(db, "Example Oak LLC", compliance="due_soon", next_date=_day(5))
+    section = _section(await _html(client, "/"), "upcoming-heading")
+    assert 'href="/entities"' not in section

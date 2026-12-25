@@ -30,14 +30,26 @@
     <h2 id="upcoming-heading" class="text-xl font-semibold mb-3">Coming up</h2>
     {% if not connected.llc_manager %}
     {{ not_connected("Upcoming dates") }}
-    {% elif upcoming %}
-    <ul>
+    {% else %}
+    {% if nothing_due %}
+    <p class="text-slate-600">Nothing is due soon.</p>
+    {% elif not upcoming %}
+    <p class="text-slate-600">No due dates are on file, so this page cannot tell you what is due.</p>
+    {% endif %}
+    {% if upcoming %}
+    <ul class="divide-y divide-stone-200">
       {% for entity in upcoming %}
-      <li><a class="inline-block py-2 text-blue-800 underline" href="/entities/{{ entity['id'] }}">{{ entity['name'] }}</a>: {{ entity['next_date'] | friendly_date }}{% if entity['status_label'] %} {{ status_label(entity['status_label']) }}{% endif %}</li>
+      <li class="pb-2">
+        <a class="inline-block max-w-full break-words py-2 text-blue-800 underline" href="/entities/{{ entity['id'] }}">{{ entity['name'] }}</a>
+        <span class="flex flex-wrap items-center gap-3">{{ status_label(entity['status_label']) }}<span>{% if entity['next_date'] %}{{ entity['next_date'] | friendly_date }}{% else %}No date on file{% endif %}</span></span>
+      </li>
       {% endfor %}
     </ul>
-    {% else %}
-    <p class="text-slate-600">Nothing is due soon.</p>
+    {% if more_upcoming %}
+    <p><a class="inline-block py-2 text-blue-800 underline" href="/entities">See {{ more_upcoming }} more on the Entities page</a></p>
+    {% endif %}
+    {% endif %}
+    {{ freshness(entities_updated, entities_stale) }}
     {% endif %}
   </section>
   <section class="bg-white rounded-xl border border-stone-200 p-6" aria-labelledby="recent-heading">

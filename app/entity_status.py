@@ -44,6 +44,9 @@ VOCABULARY_OVERDUE = "overdue"
 # llc-manager says this when nothing is outstanding to judge.
 VOCABULARY_UNKNOWN = "unknown"
 
+# The portal's own word for a closed entity, stored in ``entities.status``.
+ENTITY_STATUS_INACTIVE = "inactive"
+
 # Stored when ``compliance`` is present but its status is missing or unusable.
 GARBLED_STATUS = "unrecognised"
 
@@ -193,6 +196,18 @@ def status_label(
         if due is not None and date.fromisoformat(due) < (today or local_today()):
             state = State.OVERDUE
     return _LABELS[state]
+
+
+def is_closed(row: Any) -> bool:  # noqa: ANN401  # sqlite3.Row or mapping
+    """Return True when the cached entity row says the entity is closed.
+
+    Args:
+        row (Any): Entity row or view with a ``status`` column.
+
+    Returns:
+        bool: True only for the word ``inactive``.
+    """
+    return str(row["status"] or "").strip().lower() == ENTITY_STATUS_INACTIVE
 
 
 def entity_view(row: Any, today: date | None = None) -> dict[str, Any]:  # noqa: ANN401
