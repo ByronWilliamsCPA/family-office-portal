@@ -148,16 +148,21 @@ running the command every day, are jobs for the infrastructure repository.
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | A checked backup was written |
-| 1 | It could not be written or failed SQLite's integrity check (`backup_failed`), or a day of balance history that an earlier backup holds is missing from it (`backup_history_shrank`: the new copy is kept and nothing is deleted) |
+| 0 | A checked backup was written and the oldest beyond the limit were deleted |
+| 1 | Something needs a person. No earlier backup was deleted |
 | 2 | Not set up: `SQLITE_PATH` or the directory does not exist, or `--keep` is below 1 (`backup_not_ready`) |
 
-Treat exit 1 as urgent. After `backup_history_shrank`, find out why days are
-missing. Every later run compares against all the kept backups, so it keeps
-failing, and deletes nothing, until the database has those days again. If the
-loss is understood and accepted (for example, a deliberate restore of an old
-copy), move the backups that hold the missing days to a safe place outside the
-backup directory.
+Treat exit 1 as urgent. The log line says which case it is:
+
+| Log event | What happened | What to do |
+| --- | --- | --- |
+| `backup_history_lost` | A day, or a figure for a past day, that a kept backup holds is missing or different in the database. The line gives the dates and the backups that hold them (`held_by`). The new copy is set aside as `*.db.refused` and is not a backup | Find out why before anything else. Every later run fails the same way until the database holds that history again. If the change is understood and accepted (for example, a deliberate restore of an older copy), move the `held_by` backups to a safe place outside the directory |
+| `backup_unreadable` | An earlier backup could not be opened, so it could not be checked. The new backup was written | Look at the named files (often their owner or mode after a copy made as root). Fix or move them |
+| `backup_dated_in_the_future` | A kept backup is named later than now: a clock was wrong. The new backup was written | Check the host clock, then rename or move the named files |
+| `backup_failed` | No backup was written: the database could not be copied or failed SQLite's integrity check, the disk is full, or another run is still going (`reason=already_running`) | Fix the cause and run it again |
+
+A day's figures can change until the next day has its own, so a same-day
+delivery never raises an alarm.
 
 Start-up also makes one copy of its own: before it upgrades the database schema
 it writes `<database-file>.before-upgrade-from-v<number>` beside the database,
@@ -188,7 +193,7 @@ sqlite3 "<backup-file>" "PRAGMA user_version;"
 ```
 
 Expect `ok` from the first, a row count and date range that match what you expect
-(the count should only grow from backup to backup), and a `user_version` equal to
+(each backup holds every day the one before it held), and a `user_version` equal to
 the highest migration number in `app/db.py`. Test a
 restore on a scratch copy now and then, so the first time you restore is not an
 emergency.
@@ -198,7 +203,8 @@ emergency.
 1. Stop the portal container, so nothing writes while you replace the file.
 2. Move the old database aside together with its `-wal` and `-shm` files; do not
    delete them yet.
-3. Copy the chosen backup to the path in `SQLITE_PATH`.
+3. Copy the chosen backup (a `.db` file, never a `.db.refused` one) to the path
+   in `SQLITE_PATH`.
 4. Make the file readable and writable by the container user (UID 65532 in the
    image), as the Dockerfile notes for the data volume.
 5. Start the portal. Start-up applies any missing schema migrations and the
@@ -206,6 +212,21 @@ emergency.
    `account_balances`.
 6. Check `/health`, open Finances, and compare the trend against the backup's
    `balances_daily` date range.
+
+To go back to an older image after a schema upgrade, restore the
+`<database-file>.before-upgrade-from-v<number>` copy in the same way: an older
+image does not understand a newer schema. Balances delivered since the upgrade
+are not in that copy.
+
+## Releasing
+
+1. Set the version in `pyproject.toml` and `app/__init__.py`, date that section of
+   `CHANGELOG.md`, and merge.
+2. Tag that commit on `main` as `vX.Y.Z` and push the tag. The Build Image
+   workflow checks the tag against `pyproject.toml`, then publishes and signs the
+   image tagged `X.Y.Z`. It does not move `latest`, the date tag or the `sha-`
+   tags that the main build published.
+3. Pin that version in the infrastructure repository.
 
 ## Scheduling the indexer and tax-law commands
 

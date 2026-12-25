@@ -86,17 +86,18 @@ def full_cache(tmp_db_path: Path, portal_env: dict[str, str]) -> None:
         "/portfolio",
         "/entities",
         "/entities/e1",
+        "/admin/manual-marks",
     ],
 )
 async def test_page_is_built_within_a_second(
-    client: httpx.AsyncClient, viewer_headers: dict[str, str], path: str
+    client: httpx.AsyncClient, admin_headers: dict[str, str], path: str
 ) -> None:
     """The best of three requests is under the limit."""
     timings: list[float] = []
     async with client as ac:
         for _ in range(3):
             started = time.perf_counter()
-            response = await ac.get(path, headers=viewer_headers)
+            response = await ac.get(path, headers=admin_headers)
             timings.append(time.perf_counter() - started)
             assert response.status_code == 200
     if path in ("/", "/finances"):

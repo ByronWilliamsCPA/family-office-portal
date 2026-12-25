@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -122,6 +123,10 @@ CREATE TABLE IF NOT EXISTS balances_daily (
 """
 
 
+# How long one copy of the database may take before it is given up.
+COPY_TIMEOUT_SECONDS = 60.0
+
+
 def _apply_pragmas(conn: sqlite3.Connection) -> None:
     """Set WAL journaling and the busy timeout on a synchronous connection.
 
@@ -186,7 +191,22 @@ def schema_version(conn: sqlite3.Connection) -> int:
     return int(row[0]) if row else 0
 
 
-def copy_database(conn: sqlite3.Connection, target: Path) -> None:
+def remove_database_file(path: Path) -> None:
+    """Delete a database file and whatever SQLite left beside it.
+
+    Args:
+        path (Path): Database file; nothing happens for files that are absent.
+    """
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        path.with_name(f"{path.name}{suffix}").unlink(missing_ok=True)
+
+
+def copy_database(
+    conn: sqlite3.Connection,
+    target: Path,
+    *,
+    timeout_seconds: float = COPY_TIMEOUT_SECONDS,
+) -> None:
     """Write a consistent copy of an open database to a new file.
 
     The copy is one self-contained file (no ``-wal`` or ``-shm`` beside it),
@@ -195,12 +215,23 @@ def copy_database(conn: sqlite3.Connection, target: Path) -> None:
     Args:
         conn (sqlite3.Connection): Database to copy; it may be in use.
         target (Path): File to create. An existing file is replaced.
+        timeout_seconds (float): Give up after this long. SQLite's backup
+            retries a locked source without end, so without a limit a stuck
+            lock would leave the caller waiting with nothing logged. A copy
+            that runs out of time ends in ``sqlite3.OperationalError``.
     """
-    target.unlink(missing_ok=True)
+    deadline = time.monotonic() + timeout_seconds
+
+    def _in_time(_status: int, _remaining: int, _total: int) -> None:
+        if time.monotonic() > deadline:
+            msg = "copying the database took too long"
+            raise sqlite3.OperationalError(msg)
+
+    remove_database_file(target)
     target.touch(mode=0o600)
     copy = sqlite3.connect(target)
     try:
-        conn.backup(copy)
+        conn.backup(copy, progress=_in_time)
         # The copy inherits WAL mode, which would leave side files behind.
         copy.execute("PRAGMA journal_mode=DELETE")
     finally:
@@ -230,7 +261,7 @@ def _copy_before_migrating(conn: sqlite3.Connection, path: str, version: int) ->
         copy_database(conn, partial)
         partial.replace(target)
     finally:
-        partial.unlink(missing_ok=True)
+        remove_database_file(partial)
 
 
 def init_schema(path: str) -> None:
