@@ -236,6 +236,9 @@ def test_malformed_url_is_an_error_that_never_quotes_it(
         "http://backend.test./api",
         "http://host.docker.internal:8000",
         "http://b\u00fccher.test",
+        # A name whose letters carry vowel signs, and its punycode spelling.
+        "http://\u0909\u0926\u093e\u0939\u0930\u0923.\u092d\u093e\u0930\u0924",
+        "http://xn--p1b6ci4b4b3a.xn--h2brj9c",
     ],
 )
 def test_ordinary_urls_pass(monkeypatch: pytest.MonkeyPatch, url: str) -> None:

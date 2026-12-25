@@ -594,6 +594,9 @@ Confirm one delivery succeeds afterwards.
 - The portal cuts the query string from its own request log, so search words are
   not written there. Check that the reverse proxy's access log does the same, and
   do not run uvicorn with `--log-level trace`.
+- A device that used a build from before pages stopped being kept may still hold
+  page snapshots in the browser's storage. Clear the site data for the portal once
+  on each such device.
 - A `sign_in_origin_unusable` warning means `AUTHENTIK_ISSUER` is not a plain web
   address, so a form sent after the sign-in expired cannot reach the sign-in page.
 - After a deployment, check on the tablet: let a session expire and press Enter in
