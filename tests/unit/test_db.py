@@ -297,6 +297,48 @@ def test_an_upgrade_keeps_a_copy_of_the_older_database(tmp_db_path: Path) -> Non
         assert db.schema_version(conn) == latest
 
 
+def test_a_later_start_leaves_an_older_upgrade_copy_as_it_was(
+    tmp_db_path: Path,
+) -> None:
+    """A start that keeps the schema number copies nothing.
+
+    So a ``before-upgrade`` file can be far older than the last upgrade, which
+    is why the runbook rolls back to a backup instead.
+    """
+    with sqlite3.connect(tmp_db_path) as conn:
+        conn.executescript(db._SCHEMA)  # noqa: SLF001
+    db.init_schema(str(tmp_db_path))
+    with sqlite3.connect(tmp_db_path) as conn:
+        conn.execute(
+            "INSERT INTO balances_daily (date, account_id, category, "
+            "value_cents, as_of) "
+            "VALUES ('2026-11-01', 'a1', 'Cash', 100, '2026-11-01')"
+        )
+    db.init_schema(str(tmp_db_path))
+    copies = [p.name for p in tmp_db_path.parent.glob("*.before-upgrade*")]
+    assert copies == [f"{tmp_db_path.name}.before-upgrade-from-v0"]
+    with sqlite3.connect(tmp_db_path.with_name(copies[0])) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM balances_daily").fetchone() == (0,)
+
+
+def test_a_database_from_a_newer_release_keeps_its_schema_number(
+    tmp_db_path: Path,
+) -> None:
+    """After a roll back, the database and its copies keep the higher number."""
+    db.init_schema(str(tmp_db_path))
+    newer = db.MIGRATIONS[-1][0] + 1
+    with sqlite3.connect(tmp_db_path) as conn:
+        conn.execute(f"PRAGMA user_version = {newer}")
+    db.init_schema(str(tmp_db_path))
+    assert not list(tmp_db_path.parent.glob("*.before-upgrade*"))
+    copy = tmp_db_path.with_name("copy.db")
+    with sqlite3.connect(tmp_db_path) as conn:
+        assert db.schema_version(conn) == newer
+        db.copy_database(conn, copy)
+    with sqlite3.connect(copy) as conn:
+        assert db.schema_version(conn) == newer
+
+
 def test_an_upgrade_that_cannot_be_copied_changes_nothing(
     tmp_db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

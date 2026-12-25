@@ -214,12 +214,10 @@ sqlite3 "<backup-file>" "PRAGMA user_version;"
 ```
 
 Expect `ok` from the first, a row count and date range that match what you expect
-(each backup holds every day the one before it held), and a `user_version` equal to
-the schema number of the image that wrote it, which this prints:
-
-```bash
-docker exec <portal-container> python -c "from app.db import MIGRATIONS; print(MIGRATIONS[-1][0])"
-```
+(each backup holds every day the one before it held), and from the third the
+`user_version` the live database had when the backup was made (the command under
+"Upgrade" prints the live number). It can be higher than the running image's own
+schema number, because a roll back leaves the database's number as it is.
 
 Test a restore on a scratch copy now and then, so the first time you restore is not an
 emergency.
@@ -229,8 +227,8 @@ emergency.
 1. Stop the portal container, so nothing writes while you replace the file.
 2. Move the old database aside together with its `-wal` and `-shm` files; do not
    delete them yet.
-3. Copy the chosen backup (a `.db` file; a `.db.refused` one lacks history) to
-   the path in `SQLITE_PATH`.
+3. Copy the chosen file (a backup or a `before-upgrade` copy, never a
+   `.db.refused` one, which lacks history) to the path in `SQLITE_PATH`.
 4. Make the file readable and writable by the container user (UID 65532 in the
    image), as the Dockerfile notes for the data volume.
 5. Start the portal. Start-up applies any missing schema migrations and the
@@ -264,8 +262,10 @@ repository. Everything else here is about this image and its database.
 
 ### Upgrade
 
-1. Write down the tag that runs now. It is the one to go back to.
-2. Take a backup and check that it exits 0 (see "Take a backup").
+1. Write down the tag that runs now (the one to go back to) and the database's
+   schema number (the command below).
+2. Take a backup, check that it exits 0 and write down the file name in its
+   `backup_done` line (see "Take a backup").
 3. In the infrastructure repository, pin the new tag and redeploy the portal. Give
    the sidecar that runs the indexer and tax-law commands the same tag.
 4. Start-up upgrades the database by itself. If the new image has a higher schema
@@ -273,12 +273,13 @@ repository. Everything else here is about this image and its database.
    `<database-file>.before-upgrade-from-v<old number>` beside the database, then
    applies the migrations. If that copy cannot be made (for example, the disk is
    full), the log ends with `Application startup failed`, the container stops and
-   the database is unchanged.
+   the database is unchanged. An upgrade that keeps the schema number writes no
+   copy.
 5. Check `/health`, then sign in on the tablet and open the five sections. After a
    few minutes read `/admin/refresh-status` and the container log.
 
-The schema number of the database (the image's own number is printed by the command
-under "Verify a backup"):
+This prints the database's schema number. It is higher after step 4 than in step 1
+only if this upgrade raised it:
 
 ```bash
 docker exec <portal-container> python -c "import os, sqlite3; print(sqlite3.connect(os.environ['SQLITE_PATH']).execute('PRAGMA user_version').fetchone()[0])"
@@ -298,12 +299,18 @@ version has proved itself.
    the daily history on a schema 4 database, and the newer code ran on it again
    afterwards. A later migration may not be as forgiving; its release notes must
    say so.
-2. **Restore the `before-upgrade` copy only if the older image fails on the
-   database, or the newer version damaged the data.** Follow "Restore", using the
-   `before-upgrade` copy and starting the older image. Everything delivered since
-   the upgrade is lost with it. The collector's next delivery brings back current
-   balances, but the daily history of the days in between cannot be fetched again.
-   The next backup then reports `backup_history_lost`; see "Take a backup".
+2. **Restore an earlier copy only if the older image fails on the database, or
+   the newer version damaged the data.** Use the backup from step 2 of "Upgrade",
+   or the newest good backup made before the upgrade. Use the `before-upgrade`
+   copy instead only if this upgrade raised the schema number, and check that the
+   file's modification time matches this upgrade: an upgrade that keeps the number
+   writes no copy, so a file with that name can be left from a much earlier one.
+   Follow "Restore" with the file you chose and start the older image. Everything
+   delivered since that copy was made is lost with it. The collector's next delivery brings
+   back current balances, but the daily history of the days in between cannot be
+   fetched again. The next backup may then report `backup_history_lost` (it does
+   when a backup made since the upgrade holds days the restored file lacks); see
+   "Take a backup".
 
 ## Scheduling the indexer and tax-law commands
 
@@ -554,8 +561,10 @@ read the excerpts for identifying numbers that were not hidden.
 ### Per-user rate limits
 
 Each signed-in person is limited in the portal itself, in memory, keyed by the
-signed-in username (Admins and Viewers alike; it is never logged or shown). Two
-settings, both optional, whole numbers above zero:
+signed-in username (Admins and Viewers alike; the limiter never logs or shows it).
+The one log line that does carry a username is `auth_denied` with
+`reason=admin_required`, written when someone who is not an Admin is refused an
+admin page. Two settings, both optional, whole numbers above zero:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -709,6 +718,7 @@ These can be confirmed only on the real deployment:
 - The real forward-auth header: that the proxy sends `X-authentik-jwt` with the claims
   the portal expects, and replaces any client-supplied copy.
 - Document preview (PDF) on a tablet.
+- That pressing Back after sign-out shows no figures or names on the tablet.
 - That the Finances totals match the source system to the cent.
 - The collector's real payload against the intake's validation.
 - That the backends accept one call per restart and honour their key checks.
