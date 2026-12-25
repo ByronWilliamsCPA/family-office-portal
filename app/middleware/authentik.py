@@ -432,10 +432,18 @@ def _denied() -> PlainTextResponse:
     return PlainTextResponse("Access denied", status_code=403)
 
 
-def _route_path(scope: Scope) -> str:
-    # The path the router matches, relative to the app's mount point. This
-    # mirrors Starlette's own rule (starlette._utils.get_route_path, which is
-    # private): strip ``root_path`` when it is a whole-segment prefix.
+def routed_path(scope: Scope) -> str:
+    """Return the path the router matches, relative to the app's mount point.
+
+    This mirrors Starlette's own rule (``starlette._utils.get_route_path``,
+    which is private): strip ``root_path`` when it is a whole-segment prefix.
+
+    Args:
+        scope (Scope): ASGI connection scope.
+
+    Returns:
+        str: The routed path.
+    """
     path: str = scope["path"]
     root_path: str = scope.get("root_path", "")
     if not root_path or not path.startswith(root_path):
@@ -539,7 +547,7 @@ class AuthentikAuthMiddleware:
         # ``root_path="/portal"``.
         # #VERIFY: tests/unit/test_middleware.py covers root_path requests for
         # Viewer, Admin and /health, and the "/adminX" boundary.
-        path = _route_path(scope)
+        path = routed_path(scope)
         if _is_public(path):
             await self.app(scope, receive, send)
             return
