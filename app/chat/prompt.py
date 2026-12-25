@@ -17,10 +17,12 @@ Retrieved text is untrusted. Before it goes in the prompt:
   or without spaces between them, are cut to one, so a passage cannot
   contain the ``<<<`` and ``>>>`` fence that wraps each passage.
 
-Passage labels carry the document title and page, or the tax-law reference
-number and title. Document, entity and account identifiers never go in the
-prompt, so the model cannot repeat them. The tax-law reference numbers do go
-in, on purpose, because the instructions ask for them as citations.
+Passage labels carry the document title, its date when it has a real one,
+and page, or the tax-law reference number and title. The date is what tells
+two versions of one document apart. Document, entity and account identifiers
+never go in the prompt, so the model cannot repeat them. The tax-law
+reference numbers do go in, on purpose, because the instructions ask for them
+as citations.
 
 #CRITICAL: security: a passage must not be able to pose as a section or
 change a balance in the portal's BALANCE TABLE block. It cannot make the
@@ -38,6 +40,7 @@ from typing import TYPE_CHECKING
 
 from app.balances import format_amount
 from app.retrieval.search import DocumentCitation, TaxLawCitation
+from app.templating import friendly_date
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -124,6 +127,19 @@ def _pages(citation: DocumentCitation) -> str:
     return f", pages {start} to {end}"
 
 
+def document_date(citation: DocumentCitation) -> str:
+    """Return a document's date in words, or an empty string.
+
+    Args:
+        citation (DocumentCitation): A family-document citation.
+
+    Returns:
+        str: For example ``March 1, 2024``; empty when there is no date or
+        the stored value is not one.
+    """
+    return friendly_date(citation.document_date)
+
+
 def passage_label(result: SearchResult) -> str:
     """Label a passage the way the instructions ask it to be cited.
 
@@ -131,8 +147,8 @@ def passage_label(result: SearchResult) -> str:
         result (SearchResult): One search result.
 
     Returns:
-        str: Title and page or page range for a document, or the tax-law
-        reference number and title.
+        str: Title, date and page or page range for a document, or the
+        tax-law reference number and title.
     """
     citation = result.citation
     if isinstance(citation, TaxLawCitation):
@@ -140,7 +156,9 @@ def passage_label(result: SearchResult) -> str:
         title = clean_label(citation.title or "") or "Untitled"
         return f'Tax law reference {number}, "{title}"'
     title = clean_label(citation.title or "") or "Untitled document"
-    return f"{title}{_pages(citation)}"
+    date = document_date(citation)
+    dated = f" ({date})" if date else ""
+    return f"{title}{dated}{_pages(citation)}"
 
 
 def kept_results(results: Sequence[SearchResult]) -> list[SearchResult]:

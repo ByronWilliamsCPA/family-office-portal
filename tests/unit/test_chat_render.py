@@ -4,6 +4,9 @@
 
 from __future__ import annotations
 
+import pytest
+
+from app.chat.prompt import passage_label
 from app.chat.render import (
     LINK_REMOVED,
     Citation,
@@ -97,7 +100,29 @@ def test_citations_link_documents_and_label_tax_law() -> None:
     out = citations([doc_result("a"), doc_result("b"), tax_result("c")])
     assert out == (
         Citation(
-            label="Operating Agreement, page 3", href="/documents/doc-1/preview#page=3"
+            label="Operating Agreement (January 2, 2026), page 3",
+            href="/documents/doc-1/preview#page=3",
         ),
         Citation(label='Tax law reference 4.4, "Gifts"', href=None),
     )
+
+
+@pytest.mark.parametrize(
+    ("stored", "label"),
+    [
+        ("2024-03-01", "Trust Agreement (March 1, 2024), page 3"),
+        ("2024-03-01T00:00:00", "Trust Agreement (March 1, 2024), page 3"),
+        # A date the backend sent badly is left out, never shown raw.
+        ("2024-13-99", "Trust Agreement, page 3"),
+        ("last spring", "Trust Agreement, page 3"),
+        ("", "Trust Agreement, page 3"),
+        (None, "Trust Agreement, page 3"),
+    ],
+)
+def test_document_labels_carry_the_date_when_it_is_one(
+    stored: str | None, label: str
+) -> None:
+    """Two versions with one title are told apart by their dates."""
+    result = doc_result("x", title="Trust Agreement", document_date=stored)
+    assert passage_label(result) == label
+    assert citations([result])[0].label == label

@@ -298,7 +298,7 @@ async def test_htmx_answer_has_text_citations_and_label(
     assert "<html" not in text
     assert "Distributions are quarterly" in text
     assert 'href="/documents/doc-1/preview#page=4"' in text
-    assert "Operating Agreement, pages 4 to 5" in text
+    assert "Operating Agreement (January 2, 2026), pages 4 to 5</a>" in text
     assert "Tax law reference 4.4, &#34;Gifts&#34;" in text
     assert "Educational, not legal or tax advice." in text
     request = searcher.requests[0]
@@ -396,7 +396,9 @@ async def test_system_prompt_has_instructions_balances_and_sources(
         "| Harbor Brokerage | Investments | Maple Holdings LLC | $1,234,567.89"
         in system
     )
-    assert "<<<PASSAGE 1: Operating Agreement, pages 4 to 5>>>" in system
+    assert (
+        "<<<PASSAGE 1: Operating Agreement (January 2, 2026), pages 4 to 5>>>" in system
+    )
     assert messages[1] == {"role": "user", "content": QUESTION}
 
 
