@@ -161,6 +161,10 @@ holds for an API: this route returns a portal page, not search data.
   its name, date and owner come from the cache. This also applies to Admins, so
   a deleted document that the index still holds is not listed. The index
   supplies the page number and a short excerpt, escaped by the template.
+- The excerpt replaces numbers shaped like a social security, taxpayer,
+  employer or account number (including any run of eight or more digits) with
+  "[number hidden]", because a list of results is read at a glance. The
+  document itself is unchanged. A number grouped some other way is still shown.
 - One entry per document, from its best passage, at most eight passages
   searched. There is no score threshold, so the page says these are the closest
   documents and may not use the same words.

@@ -339,6 +339,99 @@ def test_excerpts_are_short_plain_words(text: str, query: str, expected: str) ->
     assert document_search.excerpt(text, query) == expected
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Account ****6789",
+        "SSN ***-**-6789 and ***-**-1234",
+        "Card XXXX-XXXX-6789",
+        "Fee is 3*4 dollars",
+        "Policy #100234, unit #4",
+        "#1 priority is the roof",
+        "Signed: ________ Date: ________",
+        "Accounts **6789 and **1234",
+    ],
+)
+def test_excerpts_keep_what_the_document_says(text: str) -> None:
+    """Marks that are part of the words are not layout."""
+    assert document_search.excerpt(text, "zzzz") == text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("  ### Schedule A", "Schedule A"),
+        ("__Term__ of the **Trust**: ten years", "Term of the Trust: ten years"),
+        ("|**Total**|9|\n| :--- | ---: |\nBelow\n---\nEnd", "Total 9 Below End"),
+    ],
+)
+def test_excerpts_drop_layout_marks(text: str, expected: str) -> None:
+    """Headings, bold pairs and table rules are layout."""
+    assert document_search.excerpt(text, "zzzz") == expected
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        "123-45-6789",  # social security or taxpayer number
+        "123-45-\n6789",  # the same, wrapped by the text extraction
+        "123\u201345\u20136789",  # the same, with the dashes a PDF may use
+        "12-3456789",  # employer number
+        "021000021",  # routing number
+        "000123456789",  # account number
+        "12345678",
+        "**123456789**",
+    ],
+)
+def test_excerpts_hide_identifying_numbers(number: str) -> None:
+    """A results list shows no tax, social security or account number."""
+    shown = document_search.excerpt(f"Number {number} on file.", number)
+    assert shown == "Number [number hidden] on file."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Signed 2025-03-04, again 03/04/2025 and March 4, 2025.",
+        "A total of $1,234,567.00 for 12,345,678 units.",
+        "Call 555-123-4567 or write to ZIP 12345-6789.",
+        "Invoice 1234567 from 2019-2024.",
+    ],
+)
+def test_excerpts_keep_dates_amounts_and_short_numbers(text: str) -> None:
+    """Only identifier shapes are hidden."""
+    assert document_search.excerpt(text, "zzzz") == text
+
+
+def test_a_cut_excerpt_never_shows_part_of_a_number() -> None:
+    """Numbers are hidden before the passage is cut to length."""
+    for lead in range(40, 50):
+        shown = document_search.excerpt(
+            "word " * lead + "123-45-6789 " + "word " * 40, "zzzz"
+        )
+        assert not re.search(r"\d", shown)
+
+
+@pytest.mark.usefixtures("connected", "library")
+async def test_a_result_row_shows_no_identifying_number(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    viewer_headers: dict[str, str],
+) -> None:
+    """The page itself, as a family member gets it."""
+    passage = (
+        "Employer number 12-3456789. Partner SSN 123-45-6789. "
+        "Bank account 4321 routing 021000021."
+    )
+    _use(monkeypatch, FakeSearcher(results=(doc_result(passage),)))
+    response = await _get(client, "partner", headers=viewer_headers)
+    (row,) = _items(response.text)
+    assert "Partner SSN [number hidden]." in row
+    assert "Bank account 4321" in row
+    for number in ("12-3456789", "123-45-6789", "021000021"):
+        assert number not in response.text
+
+
 def test_an_excerpt_starts_near_the_words_searched_for() -> None:
     """A match deep in a passage is what gets shown."""
     text = "opening " * 80 + "the trustee may distribute income " + "closing " * 80

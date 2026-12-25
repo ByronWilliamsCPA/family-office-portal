@@ -17,6 +17,12 @@ keeps the person's one turn, until its own request timeouts end it.
 Logs carry counts and timings only: never the words searched for, a document
 name or passage text.
 
+#ASSUME: security: identifying numbers in passages are written in the usual
+shapes (social security or taxpayer number, employer number, or a run of
+eight or more digits), so ``excerpt`` hides them. A number grouped another
+way is still shown in the excerpt. #VERIFY: during the test session, search
+for words found on tax forms and bank letters and read the excerpts.
+
 #CRITICAL: security: a Viewer must never see a passage from a document the
 portal hides from them, even when the index still has it as open. #VERIFY:
 tests/integration/test_document_inside_search.py
@@ -80,10 +86,25 @@ MSG_TOO_FAST = (
     "You have searched several times very quickly. Please wait a minute and try again."
 )
 
-# Layout left by the text extraction: comments, table pipes and rules, and
-# heading and emphasis marks.
+# Layout left by the text extraction. Only marks in layout positions go: a lone
+# ``*``, ``#`` or run of ``_`` is part of what the document says (a masked
+# number, a footnote mark, a blank to sign on).
 _COMMENTS = re.compile(r"<!--.*?-->", re.DOTALL)
-_MARKS = re.compile(r"[|*#]+|[-_]{3,}")
+_HEADING_MARKS = re.compile(r"^[ \t]*#{1,6}(?=[ \t]|$)", re.MULTILINE)
+_RULE_ROWS = re.compile(r"^(?=.*---)[|: \t\r-]+$", re.MULTILINE)
+# ``**words**`` or ``__words__``. The marks must hug words from outside as well
+# as inside, so two masked numbers on one line are not read as a pair.
+_BOLD = re.compile(
+    r"(?<![^\s(\[\"'|])(\*\*|__)(?=[^\s*_-])(.+?)(?<=[^\s*_-])\1(?![\w*])"
+)
+# A hyphen or dash, also where a line wrapped beside it.
+_DASH = r"\s?[-\u2010-\u2013\u2212]\s?"
+# Numbers that identify a person, a business or an account. A list of results
+# is read at a glance, so these are left to the document itself.
+_IDENTIFIERS = re.compile(
+    rf"(?<!\d)(?:\d{{3}}{_DASH}\d{{2}}{_DASH}\d{{4}}|\d{{2}}{_DASH}\d{{7}}|\d{{8,}})(?!\d)"
+)
+HIDDEN_NUMBER = "[number hidden]"
 
 _Task = asyncio.Task["SearchResponse | None"]
 # The search each person has running. It is also the reference that keeps a
@@ -139,10 +160,15 @@ def excerpt(text: str, query: str) -> str:
 
     Returns:
         str: At most ``EXCERPT_CHARS`` characters cut between words, with
-        ``...`` where text was left out. Still unescaped; the template
-        escapes it.
+        ``...`` where text was left out and identifying numbers replaced by
+        ``HIDDEN_NUMBER``. Still unescaped; the template escapes it.
     """
-    plain = " ".join(_MARKS.sub(" ", _COMMENTS.sub(" ", text)).split())
+    laid_out = _HEADING_MARKS.sub(" ", _COMMENTS.sub(" ", text))
+    laid_out = _BOLD.sub(r"\2", _RULE_ROWS.sub(" ", laid_out))
+    # Hidden before the cut, so no excerpt can end in part of a number.
+    plain = _IDENTIFIERS.sub(
+        HIDDEN_NUMBER, " ".join(laid_out.replace("|", " ").split())
+    )
     start = 0
     for word in sorted(query.split(), key=len, reverse=True):
         if len(word) < _MIN_ANCHOR_CHARS:
