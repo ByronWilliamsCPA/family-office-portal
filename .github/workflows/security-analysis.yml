@@ -92,17 +92,19 @@ jobs:
           uv run bandit -r app -c pyproject.toml
 
       - name: pip-audit Vulnerability Scan
-        # No accepted vulnerability is open, so there are no ignore flags.
-        # pip-audit does not read an ignore list from pyproject.toml: an
-        # accepted vulnerability needs a dated entry in
-        # docs/known-vulnerabilities.md AND the same --ignore-vuln flag here
-        # and in security.yml. The OpenSSF release gate blocks releases for
-        # any entry older than 60 days.
+        # One --ignore-vuln flag per Active entry in
+        # docs/known-vulnerabilities.md, the same here, in security.yml and in
+        # [tool.pip-audit] in pyproject.toml (read by the org reusable CI
+        # workflow, not by pip-audit itself).
+        # tests/unit/test_accepted_vulnerabilities.py fails when they differ.
+        # The OpenSSF release gate blocks releases for any entry older than
+        # 60 days.
         run: |
           uv run pip-audit \
+            --ignore-vuln CVE-2026-137940 \
             --format json \
             --output pip-audit-report.json
-          uv run pip-audit
+          uv run pip-audit --ignore-vuln CVE-2026-137940
 
       - name: Upload Security Reports
         if: always()
