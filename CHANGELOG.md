@@ -9,11 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Hardened
 
-- The security policy, the technical specification, the runbook, the roadmap and the read-me now describe what the code does, including what its controls do not cover
-- The operations runbook has upgrade and roll back steps
-- A test checks every relative link and heading anchor, and that the technical specification names every database table and every `.env.example` setting
-- The project plan is now a short pointer to the roadmap
-
 - A count-only warning (`chat_passages_hidden`) is logged when a Viewer loses search passages because the portal does not hold the document
 - Searching inside documents has its own per-person limit, separate from questions, runs one search at a time, never logs what was typed, and shows only documents the portal's own records allow for the signed-in person
 - Search results from inside documents hide social security, taxpayer, employer and account numbers written in the usual ways; numbers grouped some other way are still shown
@@ -29,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Corrected
 
+- The security policy, the technical specification, the runbook, the roadmap and the read-me now describe what the code does, including what its controls do not cover
 - Two accounts with the same name are now both shown with an answer, each with its owner
 - An answer about money shows the total for each kind of account under the total of all accounts, each named for what it covers, says they cover all owners together and points to Finances for one owner's figures
 - "John's IRA" finds the account called John IRA
@@ -69,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The operations runbook has upgrade and roll back steps
+- A test checks every relative link and heading anchor, and that the technical specification names every database table and every `.env.example` setting
 - When document search or the question service is down, the reply still shows the balances the question asks for and links to Finances and Documents
 - Reopening a question's answer page without JavaScript goes back to Home instead of showing an error
 - The Documents page can search what documents say, when document search is set up. It lists the closest documents with owner, date, page and a short excerpt, and works without JavaScript
@@ -149,6 +147,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The project plan is now a short pointer to the roadmap
 - The portal's log lines are now one JSON object each, with `event`, `level` and `timestamp`, so warnings such as `data_stale` can be forwarded without parsing console text. Uvicorn's own lines are unchanged
 - The list under an answer separates the sources the answer named from the other documents that were checked
 - Search keeps half of its places for family documents and half for tax rules when both have results, so one cannot push out the other
