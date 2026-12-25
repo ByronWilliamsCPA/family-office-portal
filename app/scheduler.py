@@ -182,6 +182,15 @@ _SERVICE_LOCKS: dict[str, threading.Lock] = {}
 _SERVICE_LOCKS_GUARD = threading.Lock()
 
 
+# The cached datasets each refresh service fills.
+SERVICE_DATASETS: dict[str, tuple[str, ...]] = {
+    "llc-manager": ("entities",),
+    "pp-security-master": ("holdings", "performance"),
+    "xero_crypto": ("positions",),
+    "llc-manager-documents": ("documents",),
+}
+
+
 def _service_lock(service: str) -> threading.Lock:
     with _SERVICE_LOCKS_GUARD:
         return _SERVICE_LOCKS.setdefault(service, threading.Lock())
@@ -590,6 +599,14 @@ def _refresh_once(
             try:
                 with conn:
                     count = write(conn, payload, fetched_at)
+                    # A refresh may rightly store no rows, so the rows cannot
+                    # say when the dataset was last checked.
+                    conn.executemany(
+                        "INSERT INTO dataset_refresh (dataset, refreshed_at) "
+                        "VALUES (?, ?) ON CONFLICT (dataset) DO UPDATE SET "
+                        "refreshed_at = excluded.refreshed_at",
+                        [(name, fetched_at) for name in SERVICE_DATASETS[service]],
+                    )
             finally:
                 conn.close()
     except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:

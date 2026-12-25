@@ -53,7 +53,10 @@ STALENESS_HOURS: dict[str, int] = {
     "balances": 24,
 }
 
-# How a dataset's freshness time is computed from its ``fetched_at`` column.
+# How a dataset's freshness time is computed. A pulled dataset is as fresh as
+# its last successful refresh, recorded in ``dataset_refresh`` even when that
+# refresh stored no rows. A dataset with no record yet (cached before the
+# record existed) falls back to the ``fetched_at`` column, as below.
 # Most datasets are as fresh as their newest row (``MAX``). Balances use the
 # oldest row (``MIN``): each delivery replaces all of one provider's rows with
 # a single ``fetched_at`` (``app.balances.replace_balances``), so the oldest
@@ -289,7 +292,8 @@ def _parse_timestamp(value: str) -> datetime:
 async def last_fetched_at(dataset: str) -> datetime | None:
     """Return the time a dataset was last brought fully up to date.
 
-    For most datasets this is the newest ``fetched_at``. For ``balances`` it
+    For a pulled dataset this is the time of its last successful refresh, or
+    the newest ``fetched_at`` when none is recorded yet. For ``balances`` it
     is the oldest ``fetched_at``, which is the latest delivery of the least
     recently updated provider (see ``_FRESHNESS_AGGREGATE``).
 
@@ -297,8 +301,8 @@ async def last_fetched_at(dataset: str) -> datetime | None:
         dataset (str): Dataset name from ``DATASET_TABLES``.
 
     Returns:
-        datetime | None: The freshness time, or None when the dataset is
-        empty.
+        datetime | None: The freshness time, or None when the dataset has
+        never been filled.
 
     Raises:
         ValueError: If ``dataset`` is not a known dataset.
@@ -309,6 +313,12 @@ async def last_fetched_at(dataset: str) -> datetime | None:
     if table is None:
         msg = f"Unknown dataset: {dataset}"
         raise ValueError(msg)
+    # Balances are delivered, never refreshed, so they have no record here.
+    recorded = await _fetch_all(
+        "SELECT refreshed_at FROM dataset_refresh WHERE dataset = ?", (dataset,)
+    )
+    if recorded:
+        return _parse_timestamp(str(recorded[0]["refreshed_at"]))
     aggregate = _FRESHNESS_AGGREGATE.get(dataset, "MAX")
     query = f"SELECT {aggregate}(fetched_at) AS latest FROM {table}"  # nosec B608
     rows = await _fetch_all(query)
@@ -336,9 +346,9 @@ def is_older_than(latest: datetime | None, threshold_hours: int) -> bool:
 async def is_stale(dataset: str, threshold_hours: int) -> bool:
     """Report whether a dataset's freshness time is older than the threshold.
 
-    The freshness time is the one ``last_fetched_at`` returns: the newest row
-    for most datasets, and the least recently updated provider for
-    ``balances``. An empty dataset is stale.
+    The freshness time is the one ``last_fetched_at`` returns: the last
+    successful refresh for a pulled dataset, and the least recently updated
+    provider for ``balances``. A dataset never filled is stale.
 
     Args:
         dataset (str): Dataset name from ``DATASET_TABLES``.
