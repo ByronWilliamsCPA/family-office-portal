@@ -202,8 +202,9 @@ async def _while_connected(
     left = anyio.CancelScope()
 
     async def watch() -> None:
-        while (await request.receive())["type"] != "http.disconnect":
-            pass
+        message = await request.receive()
+        while message["type"] != "http.disconnect":
+            message = await request.receive()
         left.cancel()
 
     # A plain task, not a task group, so an error from the answer reaches the
