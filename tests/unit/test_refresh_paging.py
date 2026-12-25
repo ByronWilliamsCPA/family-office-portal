@@ -142,3 +142,28 @@ def test_a_repeat_within_one_page_is_not_a_moved_row(
 
     assert _ids(tmp_db_path) == {"d1", "d2"}
     assert client.get.call_count == 1
+
+
+def test_a_row_the_backend_always_repeats_does_not_block_the_refresh(
+    portal_env: dict[str, str], tmp_db_path: Path
+) -> None:
+    """Two reads agree, so nothing is moving and a new confidential flag lands.
+
+    Refusing here would refuse every later refresh too, and a document that
+    had just been marked confidential would stay visible to Viewers.
+    """
+    del portal_env
+    rows = [{**row, "is_confidential": False} for row in _documents(120)]
+    _refresh(_paging_client(list(rows), edits=0))
+    changed = [{**rows[0], "is_confidential": True}, *rows[1:], rows[4]]
+    client = _paging_client(changed, edits=0)
+
+    _refresh(client)
+
+    assert _last_log(tmp_db_path)[0] == "success"
+    assert _ids(tmp_db_path) == {row["id"] for row in rows}
+    with closing(sqlite3.connect(tmp_db_path)) as conn:
+        flags = dict(conn.execute("SELECT id, is_confidential FROM documents"))
+    assert flags["d1"] == 1
+    assert flags["d2"] == 0
+    assert client.get.call_count == 4

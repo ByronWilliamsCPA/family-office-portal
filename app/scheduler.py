@@ -590,14 +590,15 @@ def _read_pages(
     return items, total, page
 
 
-def _distinct_rows(items: list[Any]) -> int:
-    """Count different rows, taking each row without an id as its own.
+def _row_ids(items: list[Any]) -> tuple[frozenset[str], int]:
+    """Say which rows one read of a list held.
 
     Args:
         items (list[Any]): Items as the backend sent them.
 
     Returns:
-        int: Number of distinct ids plus the number of items that have none.
+        tuple[frozenset[str], int]: The different ids, and the number of items
+        that have none, each of which counts as a row of its own.
     """
     ids: set[str] = set()
     unnamed = 0
@@ -609,7 +610,7 @@ def _distinct_rows(items: list[Any]) -> int:
             unnamed += 1
         else:
             ids.add(str(row_id))
-    return len(ids) + unnamed
+    return frozenset(ids), unnamed
 
 
 def _get_items(
@@ -620,7 +621,15 @@ def _get_items(
     Pages are cut by offset, so a row edited while they are being read can
     move: one row then arrives twice and another not at all, while the count
     still adds up. When several pages hold fewer different rows than the
-    total, the whole list is read once more.
+    total, the whole list is read once more. If both reads hold the same rows,
+    nothing is moving and the backend itself repeats one, so the list is
+    accepted and the writer deals with the repeat. Refusing it would refuse
+    every later refresh too, and with it every change of confidentiality.
+
+    #EDGE: data integrity: a backend whose page order repeats one row and
+    drops another in the same way on every read looks the same, and the
+    dropped row then leaves the cache.
+    #VERIFY: confirm with each backend that its list order has no ties.
 
     A rate-limited page is retried (see ``_get_json``) with one retry budget
     for the whole fetch. If a later page stays limited, the error is raised
@@ -638,15 +647,22 @@ def _get_items(
 
     Raises:
         TypeError: If the payload is neither a list nor a paged object.
-        ValueError: If the pages do not add up to ``total`` distinct rows. The
-            refresh then fails and the previous cached rows are kept, rather
-            than replacing them with a partial set.
+        ValueError: If the pages stop short, or two reads in a row hold fewer
+            than ``total`` distinct rows and not the same ones. The refresh
+            then fails and the previous cached rows are kept, rather than
+            replacing them with a partial set.
     """
     budget = _RetryBudget() if budget is None else budget
+    earlier: tuple[frozenset[str], int, int] | None = None
     for _attempt in range(2):
         items, total, pages = _read_pages(client, url, budget)
-        if pages == 1 or _distinct_rows(items) >= total:
+        ids, unnamed = _row_ids(items)
+        if pages == 1 or len(ids) + unnamed >= total:
             return items
+        if earlier == (ids, unnamed, total):
+            logger.warning("refresh_rows_repeated", path=httpx.URL(url).path)
+            return items
+        earlier = (ids, unnamed, total)
         logger.warning("refresh_rows_moved", path=httpx.URL(url).path)
     msg = "Rows moved between pages twice; refusing a partial refresh"
     raise ValueError(msg)
