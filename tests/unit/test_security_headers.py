@@ -10,7 +10,7 @@ redirected to once a session has expired.
 from __future__ import annotations
 
 import importlib
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -22,6 +22,7 @@ from tests.conftest import TEST_ISSUER
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
+    from httpx import Response
     from starlette.types import ASGIApp
 
 NO_STORE = "private, no-store"
@@ -40,18 +41,18 @@ def _directives(policy: str) -> dict[str, list[str]]:
     return {words[0]: words[1:] for words in parts}
 
 
-async def _get(app: ASGIApp, path: str, **scope: str) -> Any:  # noqa: ANN401
+async def _get(app: ASGIApp, path: str, root_path: str = "") -> Response:
     """Request one path from an ASGI app.
 
     Args:
         app (ASGIApp): App under test.
         path (str): Request path.
-        **scope (str): ``root_path``, when the app is mounted under a prefix.
+        root_path (str): The prefix the app is mounted under, if any.
 
     Returns:
-        Any: The httpx response.
+        Response: The httpx response.
     """
-    transport = ASGITransport(app=app, **scope)  # type: ignore[arg-type]
+    transport = ASGITransport(app=app, root_path=root_path)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         return await ac.get(path)
 
