@@ -21,7 +21,12 @@ from app.chat.instructions import (
 from app.chat.service import chat_connection, chat_panel_state, check_question
 from app.chat.settings import ChatConnection
 from app.routes.chat import build_chat_client
-from tests.unit.chat_fakes import SYNTHETIC_INSTRUCTIONS, random_key, write_instructions
+from tests.unit.chat_fakes import (
+    SYNTHETIC_INSTRUCTIONS,
+    connect_search,
+    random_key,
+    write_instructions,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -29,7 +34,13 @@ if TYPE_CHECKING:
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("LLM_BASE_URL", "LLM_API_KEY", "CHAT_INSTRUCTIONS_PATH"):
+    for name in (
+        "LLM_BASE_URL",
+        "LLM_API_KEY",
+        "CHAT_INSTRUCTIONS_PATH",
+        "EMBED_BASE_URL",
+        "QDRANT_URL",
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("CHAT_ENABLED_FOR", raising=False)
 
@@ -111,7 +122,7 @@ def test_chat_connection_is_none_when_misconfigured(
 
 
 async def test_panel_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Visible follows the flag; connected needs URL, key and instructions."""
+    """Visible follows the flag; connected needs model, instructions and search."""
     assert await chat_panel_state(is_admin=True) == {
         "visible": True,
         "connected": False,
@@ -123,6 +134,11 @@ async def test_panel_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     monkeypatch.setenv("LLM_BASE_URL", "http://chat.test")
     monkeypatch.setenv("LLM_API_KEY", random_key())
     monkeypatch.setenv("CHAT_INSTRUCTIONS_PATH", str(write_instructions(tmp_path)))
+    assert await chat_panel_state(is_admin=True) == {
+        "visible": True,
+        "connected": False,
+    }
+    connect_search(monkeypatch)
     assert await chat_panel_state(is_admin=True) == {
         "visible": True,
         "connected": True,

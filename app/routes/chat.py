@@ -17,9 +17,9 @@ anyone else the route answers 404, as if it did not exist.
 Order of checks: role gate (404), cross-site check (403), declared body size
 (413, nothing counted), per-user limiter (429), then the form and the
 validation and model call. A question refused before any work (blank, too
-long, a bad picture, a body over the cap, chat not connected) is refunded and
-does not count against the quota. The in-flight slot is released in a
-``finally`` block on every outcome.
+long, a bad picture, a body over the cap, chat or document search not
+connected) is refunded and does not count against the quota. The in-flight
+slot is released in a ``finally`` block on every outcome.
 
 #CRITICAL: security: only ``question`` and one ``image`` are read from the
 form; every other field (for example ``chat_template_kwargs``) is ignored,
@@ -185,7 +185,7 @@ async def _outcome(request: Request, form: FormData, ticket: Ticket) -> ChatOutc
     if problem is not None:
         ticket.refund()
         return ChatOutcome(question=question, error=problem)
-    return await answer_question(
+    outcome = await answer_question(
         ChatQuestion(
             text=question,
             image_bytes=image,
@@ -197,6 +197,9 @@ async def _outcome(request: Request, form: FormData, ticket: Ticket) -> ChatOutc
             searcher_factory=build_search_service,
         ),
     )
+    if outcome.unstarted:
+        ticket.refund()
+    return outcome
 
 
 def _user_key(request: Request) -> str:

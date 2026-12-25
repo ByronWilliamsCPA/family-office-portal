@@ -29,6 +29,8 @@ from app.retrieval.search import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
 SYNTHETIC_INSTRUCTIONS = (
     "# Test instructions\n\nAnswer from the two sections below. Cite every passage.\n"
 )
@@ -73,6 +75,21 @@ def write_instructions(directory: Path) -> Path:
     path = directory / "instructions.md"
     path.write_text(SYNTHETIC_INSTRUCTIONS, encoding="utf-8")
     return path
+
+
+def connect_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Set the retrieval variables, so document search counts as connected.
+
+    Nothing is called: tests replace the search service itself.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Pytest monkeypatch fixture.
+    """
+    monkeypatch.setenv("EMBED_BASE_URL", "http://embed.test")
+    monkeypatch.setenv("EMBED_API_KEY", random_key())
+    monkeypatch.setenv("EMBEDDING_MODEL", "test-embed")
+    monkeypatch.setenv("QDRANT_URL", "http://qdrant.test")
+    monkeypatch.setenv("QDRANT_API_KEY", random_key())
 
 
 def chat_answer(

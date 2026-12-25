@@ -46,6 +46,7 @@ from tests.unit.chat_fakes import (
     FakeClock,
     FakeModel,
     FakeSearcher,
+    connect_search,
     doc_result,
     random_key,
     seed_balances,
@@ -109,6 +110,7 @@ def chat_env(
     """
     del portal_env
     path = write_instructions(tmp_path)
+    connect_search(monkeypatch)
     monkeypatch.setenv("LLM_BASE_URL", "http://chat.test")
     monkeypatch.setenv("LLM_API_KEY", random_key())
     monkeypatch.setenv("CHAT_INSTRUCTIONS_PATH", str(path))
@@ -245,6 +247,35 @@ async def test_panel_says_not_connected_when_a_setting_is_missing(
         response = await ac.get("/")
     assert "Not connected yet. Answers to questions will appear" in response.text
     assert 'hx-post="/chat/ask"' not in response.text
+
+
+async def test_panel_says_not_connected_when_document_search_is_off(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, chat_env: Path
+) -> None:
+    """A form whose every question must fail is not offered."""
+    del chat_env
+    monkeypatch.delenv("QDRANT_URL")
+    async with client as ac:
+        response = await ac.get("/")
+    assert "Not connected yet. Answers to questions will appear" in response.text
+    assert 'hx-post="/chat/ask"' not in response.text
+    assert 'href="#chat-heading"' not in response.text
+
+
+@pytest.mark.usefixtures("chat_env", "model")
+async def test_search_switched_off_after_the_page_loaded_is_not_counted(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, limiter: ChatLimiter
+) -> None:
+    """The question did no work, so it costs none of the person's quota."""
+    monkeypatch.setattr(chat_route, "build_search_service", lambda: None)
+    async with client as ac:
+        for _ in range(10):
+            response = await ac.post(
+                "/chat/ask", data={"question": QUESTION}, headers=HX
+            )
+            assert response.status_code == 200
+            assert MSG_SEARCH_OFF in response.text
+    assert limiter.in_flight_count == 0
 
 
 async def test_panel_says_not_connected_when_instructions_unreadable(

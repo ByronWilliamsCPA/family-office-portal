@@ -64,6 +64,7 @@ from app.chat.render import answer_paragraphs, citations
 from app.chat.settings import ChatConfigError, ChatSettings, load_chat_settings
 from app.entity_status import clean_date
 from app.retrieval.search import DocumentCitation, SearchError, SearchRequest
+from app.retrieval.settings import document_search_connected
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -113,6 +114,8 @@ class ChatOutcome:
         error (str | None): A plain error sentence instead of an answer.
         service_down (bool): True when search or the model failed, so the
             page points at the sections that still work.
+        unstarted (bool): True when nothing was searched or asked, so the
+            question should not count against the person's quota.
     """
 
     question: str
@@ -123,6 +126,7 @@ class ChatOutcome:
     notice: str | None = None
     error: str | None = None
     service_down: bool = False
+    unstarted: bool = False
 
 
 @dataclass
@@ -172,16 +176,19 @@ async def chat_panel_state(*, is_admin: bool) -> dict[str, bool]:
 
     Returns:
         dict[str, bool]: ``visible`` (the feature flag allows this role) and
-        ``connected`` (the model is configured and the instructions file is
-        readable).
+        ``connected`` (the model and document search are configured and the
+        instructions file is readable). Without search every question is
+        refused, so the panel offers no form.
     """
     settings = _load_settings_or_none()
     if settings is None or not settings.allows(is_admin=is_admin):
         return {"visible": False, "connected": False}
-    connected = chat_connection(
-        settings
-    ) is not None and await anyio.to_thread.run_sync(
-        instructions_readable, settings.instructions_file()
+    connected = (
+        chat_connection(settings) is not None
+        and document_search_connected()
+        and await anyio.to_thread.run_sync(
+            instructions_readable, settings.instructions_file()
+        )
     )
     return {"visible": True, "connected": connected}
 
@@ -414,13 +421,16 @@ class _Inputs:
     table: BalanceTable
 
 
-def _unanswered(text: str, message: str, table: BalanceTable) -> ChatOutcome:
+def _unanswered(
+    text: str, message: str, table: BalanceTable, *, unstarted: bool = False
+) -> ChatOutcome:
     """Say what failed and show what the portal can without that service.
 
     Args:
         text (str): The question as asked.
         message (str): The plain error sentence.
         table (BalanceTable): Balances from the portal's tables.
+        unstarted (bool): True when no service was called.
 
     Returns:
         ChatOutcome: The error, with the figures the question asks for.
@@ -431,6 +441,7 @@ def _unanswered(text: str, message: str, table: BalanceTable) -> ChatOutcome:
         balances=table.accounts_named_in(text),
         totals=table.totals_for(text),
         service_down=True,
+        unstarted=unstarted,
     )
 
 
@@ -471,7 +482,8 @@ async def _gather(
         return ChatOutcome(question=text, error=MSG_BALANCES_DOWN)
     results = await _find_passages(question, deps, text, timings)
     if isinstance(results, str):
-        return _unanswered(text, results, table)
+        # Search switched off since the page loaded did no work at all.
+        return _unanswered(text, results, table, unstarted=results == MSG_SEARCH_OFF)
     return _Inputs(instructions, image, results, table)
 
 

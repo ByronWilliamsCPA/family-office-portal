@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.unit.chat_fakes import random_key, write_instructions
+from tests.unit.chat_fakes import connect_search, random_key, write_instructions
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -67,6 +67,7 @@ def chat_connected(
         tmp_path: Per-test directory for the synthetic instructions file.
     """
     del portal_env
+    connect_search(monkeypatch)
     monkeypatch.setenv("LLM_BASE_URL", "http://chat.test")
     monkeypatch.setenv("LLM_API_KEY", random_key())
     monkeypatch.setenv("CHAT_INSTRUCTIONS_PATH", str(write_instructions(tmp_path)))
