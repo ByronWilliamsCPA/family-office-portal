@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 import pytest
@@ -31,7 +31,8 @@ FETCHED = "2026-12-01T00:00:00+00:00"
 def full_cache(tmp_db_path: Path, portal_env: dict[str, str]) -> None:
     """Fill the cache with 500 documents and 90 days of 60 accounts."""
     assert portal_env
-    start = date(2026, 9, 3)
+    # Relative to today: the pages show only the last 90 days.
+    start = datetime.now(timezone.utc).date() - timedelta(days=89)
     with sqlite3.connect(tmp_db_path) as conn:
         conn.executemany(
             "INSERT INTO entities (id, name, type, fetched_at) VALUES (?, ?, ?, ?)",
@@ -98,4 +99,6 @@ async def test_page_is_built_within_a_second(
             response = await ac.get(path, headers=viewer_headers)
             timings.append(time.perf_counter() - started)
             assert response.status_code == 200
+    if path in ("/", "/finances"):
+        assert "Total by day" in response.text, "the history was not on the page"
     assert min(timings) < LIMIT_SECONDS, timings

@@ -149,15 +149,20 @@ running the command every day, are jobs for the infrastructure repository.
 | Exit | Meaning |
 | --- | --- |
 | 0 | A checked backup was written |
-| 1 | It could not be written or failed SQLite's integrity check (`backup_failed`), or it holds fewer days of balance history than the one before it (`backup_history_shrank`: the new copy is kept and nothing is deleted) |
+| 1 | It could not be written or failed SQLite's integrity check (`backup_failed`), or a day of balance history that an earlier backup holds is missing from it (`backup_history_shrank`: the new copy is kept and nothing is deleted) |
 | 2 | Not set up: `SQLITE_PATH` or the directory does not exist, or `--keep` is below 1 (`backup_not_ready`) |
 
-Treat exit 1 as urgent. After `backup_history_shrank`, keep the older backups
-and find out why days are missing before running it again.
+Treat exit 1 as urgent. After `backup_history_shrank`, find out why days are
+missing. Every later run compares against all the kept backups, so it keeps
+failing, and deletes nothing, until the database has those days again. If the
+loss is understood and accepted (for example, a deliberate restore of an old
+copy), move the backups that hold the missing days to a safe place outside the
+backup directory.
 
 Start-up also makes one copy of its own: before it upgrades the database schema
-it writes `<database-file>.before-v<number>` beside the database, and if that
-copy cannot be made the portal does not start and the database is unchanged.
+it writes `<database-file>.before-upgrade-from-v<number>` beside the database,
+and if that copy cannot be made the portal does not start and the database is
+unchanged.
 
 If the command cannot be used, SQLite's own online backup reads the same
 consistent snapshot. Copying the `.db` file alone can miss recent writes that sit

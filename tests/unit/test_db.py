@@ -262,7 +262,7 @@ def test_a_new_database_is_not_copied(tmp_db_path: Path) -> None:
     """Only an upgrade of an existing database makes a copy."""
     db.init_schema(str(tmp_db_path))
     db.init_schema(str(tmp_db_path))
-    assert not list(tmp_db_path.parent.glob("*.before-v*"))
+    assert not list(tmp_db_path.parent.glob("*.before-upgrade*"))
 
 
 def test_an_upgrade_keeps_a_copy_of_the_older_database(tmp_db_path: Path) -> None:
@@ -278,7 +278,7 @@ def test_an_upgrade_keeps_a_copy_of_the_older_database(tmp_db_path: Path) -> Non
             "VALUES ('2026-11-01', 'a1', 'Cash', 100, '2026-11-01')"
         )
     db.init_schema(str(tmp_db_path))
-    copy = tmp_db_path.with_name(f"{tmp_db_path.name}.before-v{latest}")
+    copy = tmp_db_path.with_name(f"{tmp_db_path.name}.before-upgrade-from-v1")
     with sqlite3.connect(copy) as conn:
         assert db.schema_version(conn) == 1
         assert conn.execute("SELECT COUNT(*) FROM balances_daily").fetchone() == (1,)
@@ -302,3 +302,24 @@ def test_an_upgrade_that_cannot_be_copied_changes_nothing(
         db.init_schema(str(tmp_db_path))
     with sqlite3.connect(tmp_db_path) as conn:
         assert db.schema_version(conn) == 0
+
+
+def test_a_failed_copy_leaves_the_earlier_one_whole(
+    tmp_db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retry that runs out of disk must not destroy the first recovery copy."""
+    with sqlite3.connect(tmp_db_path) as conn:
+        conn.executescript(db._SCHEMA)  # noqa: SLF001
+    copy = tmp_db_path.with_name(f"{tmp_db_path.name}.before-upgrade-from-v0")
+    copy.write_bytes(b"first recovery copy")
+
+    def _half(_conn: object, target: Path) -> None:
+        target.write_bytes(b"half")
+        msg = "database or disk is full"
+        raise sqlite3.OperationalError(msg)
+
+    monkeypatch.setattr(db, "copy_database", _half)
+    with pytest.raises(sqlite3.OperationalError):
+        db.init_schema(str(tmp_db_path))
+    assert copy.read_bytes() == b"first recovery copy"
+    assert sorted(p.name for p in tmp_db_path.parent.glob("*.before*")) == [copy.name]

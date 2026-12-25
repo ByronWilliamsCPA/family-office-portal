@@ -13,9 +13,9 @@ file readable only by the user that made it. The copy gets its final name only
 after it has been checked, so a file with that name is always a whole backup.
 
 Exit status: 0 when the backup was made; 1 when it could not be made or
-checked, or when it holds fewer days of history than the one before it (the
-new copy is kept and nothing is deleted, so the older history stays); 2 when
-the command is not set up properly.
+checked, or when a day of history that an earlier backup holds is missing from
+it (the new copy is kept and nothing is deleted, so the older history stays);
+2 when the command is not set up properly.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ import re
 import sqlite3
 import sys
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -68,22 +68,21 @@ def _open_existing(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(f"{path.resolve().as_uri()}?mode=rw", uri=True)
 
 
-def history_days(path: Path) -> int:
-    """Count the days of balance history in a database file.
+def history_dates(path: Path) -> frozenset[str]:
+    """Read which days of balance history a database file holds.
 
-    Days are counted rather than rows because a delivery may replace an
-    account within its own day, which can lower the row count, while a day
-    once recorded is never removed.
+    Days are compared rather than rows, because a delivery may replace an
+    account within its own day, which can lower the row count.
 
     Args:
         path (Path): Database or backup file.
 
     Returns:
-        int: Number of different dates in ``balances_daily``.
+        frozenset[str]: The different dates in ``balances_daily``.
     """
     with closing(_open_existing(path)) as conn:
-        row = conn.execute("SELECT COUNT(DISTINCT date) FROM balances_daily").fetchone()
-    return int(row[0])
+        rows = conn.execute("SELECT DISTINCT date FROM balances_daily").fetchall()
+    return frozenset(str(row[0]) for row in rows)
 
 
 def existing_backups(directory: Path) -> list[Path]:
@@ -101,17 +100,32 @@ def existing_backups(directory: Path) -> list[Path]:
     return sorted(p for p in directory.iterdir() if _NAME.fullmatch(p.name))
 
 
-def _previous_days(backups: list[Path]) -> int:
-    """Return the history length of the newest readable backup, or 0."""
-    for path in reversed(backups):
+def _days_that_must_survive(backups: list[Path]) -> set[str]:
+    """Collect the days a new backup may not be missing.
+
+    A day is final once a later one exists, so that is every day in every
+    readable backup except that backup's own newest day, which a same-day
+    delivery may still correct. Every kept backup counts, not only the latest:
+    a copy that was refused must never become the measure for the next one.
+
+    Args:
+        backups (list[Path]): Finished backup files.
+
+    Returns:
+        set[str]: Dates the new copy has to contain.
+    """
+    needed: set[str] = set()
+    for path in backups:
         try:
-            return history_days(path)
+            dates = history_dates(path)
         except sqlite3.Error:
             logger.warning("backup_unreadable", file=path.name)
-    return 0
+            continue
+        needed |= dates - {max(dates, default="")}
+    return needed
 
 
-def _write_checked_copy(source: Path, target: Path) -> int:
+def _write_checked_copy(source: Path, target: Path) -> frozenset[str]:
     """Copy the database to ``target`` and check the copy.
 
     Args:
@@ -119,7 +133,7 @@ def _write_checked_copy(source: Path, target: Path) -> int:
         target (Path): File to write; it must not exist yet.
 
     Returns:
-        int: Days of balance history in the copy.
+        frozenset[str]: Days of balance history in the copy.
 
     Raises:
         BackupError: When the copy fails SQLite's integrity check.
@@ -131,16 +145,27 @@ def _write_checked_copy(source: Path, target: Path) -> int:
     if result != ["ok"]:
         msg = "integrity_check_failed"
         raise BackupError(msg)
-    return history_days(target)
+    return history_dates(target)
+
+
+def _free_name(directory: Path, moment: datetime) -> str:
+    """Return the first unused backup name at or after ``moment``."""
+    while True:
+        name = f"portal-{moment.astimezone(timezone.utc):%Y%m%d-%H%M%S}.db"
+        if not (directory / name).exists():
+            return name
+        moment += timedelta(seconds=1)
 
 
 def back_up(source: Path, directory: Path, *, keep: int, now: datetime) -> bool:
     """Make one checked backup, then delete the oldest beyond ``keep``.
 
     #CRITICAL: data integrity: old backups are deleted only after the new one
-    passed its checks and holds at least as many days as the previous one, so
-    a damaged or emptied database can never push good history out.
-    #VERIFY: tests/unit/test_backup.py covers a shrunken and a damaged source.
+    passed its checks and holds every final day the kept backups hold, so a
+    damaged, emptied or recreated database can never push good history out.
+    No finished backup is ever written over.
+    #VERIFY: tests/unit/test_backup.py covers a shrunken, a recreated and a
+    damaged source, and two runs in one second.
 
     Args:
         source (Path): Live database file.
@@ -149,8 +174,8 @@ def back_up(source: Path, directory: Path, *, keep: int, now: datetime) -> bool:
         now (datetime): Time used in the file name.
 
     Returns:
-        bool: True when all is well, False when the new backup holds fewer
-        days of history than the previous one.
+        bool: True when all is well, False when the new backup is missing days
+        of history that an earlier one holds.
     """
     for leftover in directory.iterdir():
         if _NAME.fullmatch(leftover.name.removesuffix(_PARTIAL_SUFFIX)) and (
@@ -158,23 +183,26 @@ def back_up(source: Path, directory: Path, *, keep: int, now: datetime) -> bool:
         ):
             leftover.unlink()
     before = existing_backups(directory)
-    name = f"portal-{now.astimezone(timezone.utc):%Y%m%d-%H%M%S}.db"
+    name = _free_name(directory, now)
     partial = directory / f"{name}{_PARTIAL_SUFFIX}"
     try:
-        days = _write_checked_copy(source, partial)
-        previous = _previous_days(before)
+        dates = _write_checked_copy(source, partial)
+        missing = _days_that_must_survive(before) - dates
         partial.replace(directory / name)
     finally:
         partial.unlink(missing_ok=True)
-    if days < previous:
+    if missing:
         logger.error(
-            "backup_history_shrank", file=name, days=days, previous_days=previous
+            "backup_history_shrank",
+            file=name,
+            days=len(dates),
+            missing_days=len(missing),
         )
         return False
     deleted = existing_backups(directory)[:-keep]
     for old in deleted:
         old.unlink()
-    logger.info("backup_done", file=name, days=days, deleted=len(deleted))
+    logger.info("backup_done", file=name, days=len(dates), deleted=len(deleted))
     return True
 
 

@@ -60,7 +60,7 @@ def test_backup_holds_writes_still_in_the_write_ahead_log(
         assert backup.back_up(database, store, keep=5, now=NOW)
     (copy,) = store.iterdir()
     assert copy.name == "portal-20261225-183000.db"
-    assert backup.history_days(copy) == 4
+    assert len(backup.history_dates(copy)) == 4
     assert copy.stat().st_mode & 0o077 == 0
 
 
@@ -85,8 +85,57 @@ def test_shrunken_history_deletes_nothing(database: Path, store: Path) -> None:
     with capture_logs() as logs:
         healthy = backup.back_up(database, store, keep=1, now=NOW + timedelta(days=1))
     assert not healthy
-    assert [backup.history_days(p) for p in backup.existing_backups(store)] == [3, 1]
+    assert [len(backup.history_dates(p)) for p in backup.existing_backups(store)] == [
+        3,
+        1,
+    ]
     assert logs[-1]["event"] == "backup_history_shrank"
+
+
+def test_a_rejected_copy_never_becomes_the_baseline(
+    database: Path, store: Path
+) -> None:
+    """The run after a loss is refused too, so good history is never rotated out."""
+    assert backup.back_up(database, store, keep=1, now=NOW)
+    good = backup.existing_backups(store)[0]
+    with closing(db.connect_sync(str(database))) as conn, conn:
+        conn.execute("DELETE FROM balances_daily WHERE date > '2026-11-01'")
+    for day in (1, 2, 3):
+        assert not backup.back_up(database, store, keep=1, now=NOW + timedelta(day))
+    assert good.exists()
+
+
+def test_new_history_does_not_stand_in_for_lost_history(
+    database: Path, store: Path
+) -> None:
+    """A database that was emptied and filled again is refused, however long."""
+    assert backup.back_up(database, store, keep=1, now=NOW)
+    good = backup.existing_backups(store)[0]
+    with closing(db.connect_sync(str(database))) as conn, conn:
+        conn.execute("DELETE FROM balances_daily")
+    _add_days(database, 10, 8)
+    assert not backup.back_up(database, store, keep=1, now=NOW + timedelta(days=1))
+    assert good.exists()
+
+
+def test_the_newest_day_may_be_corrected_away(database: Path, store: Path) -> None:
+    """A same-day delivery can empty the current day without any history lost."""
+    assert backup.back_up(database, store, keep=1, now=NOW)
+    with closing(db.connect_sync(str(database))) as conn, conn:
+        conn.execute("DELETE FROM balances_daily WHERE date = '2026-11-03'")
+    assert backup.back_up(database, store, keep=1, now=NOW + timedelta(days=1))
+    assert len(backup.existing_backups(store)) == 1
+
+
+def test_two_runs_in_one_second_do_not_overwrite(database: Path, store: Path) -> None:
+    """The second run takes the next free name."""
+    assert backup.back_up(database, store, keep=5, now=NOW)
+    with closing(db.connect_sync(str(database))) as conn, conn:
+        conn.execute("DELETE FROM balances_daily")
+    assert not backup.back_up(database, store, keep=5, now=NOW)
+    assert [
+        (p.name, len(backup.history_dates(p))) for p in backup.existing_backups(store)
+    ] == [("portal-20261225-183000.db", 3), ("portal-20261225-183001.db", 0)]
 
 
 def test_a_replaced_account_is_not_a_shrunken_history(
@@ -153,7 +202,7 @@ def test_a_backup_can_be_restored(database: Path, store: Path) -> None:
     (copy,) = store.iterdir()
     database.write_bytes(copy.read_bytes())
     db.init_schema(str(database))
-    assert backup.history_days(database) == 3
+    assert len(backup.history_dates(database)) == 3
 
 
 def test_command_makes_a_backup(
