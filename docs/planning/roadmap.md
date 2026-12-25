@@ -3,30 +3,27 @@
 **Note (2026-09-28)**: Documents now come from llc-manager. Where this document
 says otherwise, `CLAUDE.md` takes precedence.
 
-> **Status**: Active | **Updated**: 2026-12-12
+> **Status**: Active | **Updated**: 2026-12-25
 
 ## TL;DR
 
-Most of the code for a first release is built and merged: the sign-in check, the
-five sections, balance intake and totals, document browsing with inline preview
-and download, document search, and the question panel. The owner decided on
-2026-11-03 that the initial release includes all of it: Home, Documents with
-search, Finances, Portfolio, Entities, and the question panel for everyone.
-What stands between that code and a portal the two primary users can open on a
-tablet is deployment (including the search stack, the model route and the
-Portfolio backends), checks against real data and real hardware, and a short
-list of gaps. The first wave of repository work merged on 2026-11-04: the
-Portfolio refresh jobs are scheduled, the question panel has a per-user rate
-limit, every page has resilience tests, a browser suite checks every page at
-tablet size, and the stale documentation was corrected. What is left in this
-repository is the entity status labels (A5, blocked on B3) and the release
-housekeeping (A9). The operations runbook (A8) merged the same day. The section
-"Path to the initial release" lists everything in order.
+Most of the code for a first release is built: the sign-in check, the five sections,
+balance intake and totals, finding, previewing and downloading documents (including
+searching what they say), and the question panel. The owner decided on 2026-11-03
+that the initial release includes all of it: Home, Documents with search, Finances,
+Portfolio, Entities, and the question panel for everyone. What stands between that
+code and a portal the two primary users can open on a tablet is deployment
+(including the search stack, the model route and the Portfolio backends), checks
+against real data and real hardware, and the items under "Open items". In this
+repository the entity status labels (A5) are built and wait on llc-manager, and the
+release housekeeping (A9) is left. The section "Path to the initial release" lists
+everything in order.
 
 Phase numbers are stable identifiers, not a sequence. Phases 0 to 3 are built in
-code; Portfolio still needs its backends connected. Phase 4 (resilience and
-polish) is mostly built: what remains is the status labels, the release
-housekeeping and the checks on the real tablet.
+code; Portfolio still needs its backends connected. Phase 4 (resilience and polish)
+is mostly built: what remains is the status labels, the release housekeeping, part
+of the expired-session work, the operating items (backups and warnings) and the
+checks on the real tablet.
 
 ## Progress log
 
@@ -45,21 +42,30 @@ housekeeping and the checks on the real tablet.
 | 2026-11-07 | #85 | Tech spec describes the balance intake transport accurately (separate internal mutual-TLS route, no forward auth) |
 | 2026-11-07 | #83 | Portfolio lists non-cash USD asset accounts from the balance feed; the per-security table shows only when its backend is connected (O5) |
 | 2026-11-07 | #84 | Refresh jobs honor HTTP 429 and `Retry-After`: bounded wait and retry, then fail and keep the old cache |
+| 2026-12-12 | #97 | Entity status labels (A5), security fixes and polish |
+| 2026-12-25 | #102 | A pillow advisory with no fix recorded as not reachable, with tests that keep it so |
+| 2026-12-25 | #103 | Every page failure shows a portal page with a plain sentence |
+| 2026-12-25 | #104 | Checked backup command, a copy before schema upgrades, images published for a version tag, checks at 1366x768 and against the page speed target |
+| 2026-12-25 | #105 | Home puts money and due dates first and says only what is known; people and households leave the Entities list |
+| 2026-12-25 | #106 | Nothing is kept on a shared tablet; an expired sign-in can reach the sign-in page; only the portal's own scripts run |
+| 2026-12-25 | not yet merged | Refresh retries, limits, stale-data warnings and a fuller admin status; documents found by any word and searched inside; clearer question panel answers; documentation matched to the code |
 
-## Where the code stands (2026-11-04)
+## Where the code stands (2026-12-25)
 
 | Area | State | Remaining |
 | --- | --- | --- |
-| Sign-in check (ADR-005) | Built; fails closed; one key-authenticated exemption for the balance intake | Decode a real header from the deployed proxy |
-| Home | Built: balances, trend, sources, coming up, recent documents, question panel | B3 (llc-manager connected); B4 (collector delivery) |
-| Documents | Built: folders, name search, inline preview, download through the file proxy (ADR-007), confidential documents hidden from Viewers | B3 (llc-manager connected); open a PDF in the tablet's browser; time a large file |
-| Finances | Built on delivered balances: totals, per owner, cash, 90-day trend, manual marks page for admins | Totals exclude home, vehicles and loans (stated on the page); real collector delivery |
-| Entities | List and detail built; the "Next date" column is blank for every entity today because llc-manager returns no `next_date` (verified in its schema, 2026-11-04) | Status labels are built (A5, branch `claude/nice-ramanujan-qf0ith`): green current, yellow "Due within 60 days", red overdue, grey when nothing is on file; they show only when llc-manager sends the `compliance` summary of llc-manager #120 (open, not merged), so nothing changes on screen until then |
+| Sign-in check (ADR-005) | Built; fails closed; one key-authenticated exemption for the balance intake; a refused page says to try signing in again; pages are not kept by the browser | Decode a real header from the deployed proxy; try an expired session on the tablet |
+| Home | Built: total and "coming up" first, breakdown, trend, sources, recent documents, question panel | B3 (llc-manager connected); B4 (collector delivery) |
+| Documents | Built: all seven folders, finding by name, folder or owner, searching what documents say, inline preview and download through the file proxy (ADR-007), confidential documents hidden from Viewers | B3 (llc-manager connected); B5 for searching inside; open a PDF in the tablet's browser; time a large file |
+| Finances | Built on delivered balances: totals, per owner, cash, 90-day trend with a note when the account list changed, manual marks page for admins | Totals exclude home, vehicles and loans (stated on the page); real collector delivery |
+| Entities | List and detail built; people and households are left out of the list and "coming up"; no date is shown until llc-manager sends one (as read from its schema on 2026-11-04) | Status labels are built (A5) and show only when llc-manager sends the `compliance` summary of llc-manager #120 (open when last checked) |
 | Portfolio | Built: account list from the delivered balances (no backend needed, #83, O5); per-security table from cache only, shown when the holdings backend is connected and holdings exist; refresh jobs scheduled every 2 hours; in the initial release | B4 for the account list; B7 only for the per-security table; C9; no performance or sector charts |
 | Document search and indexer (ADR-006, ADR-008) | Built; off until its settings exist; in the initial release | Search stack deployed (B5) |
-| Question panel (ADR-009) | Built; off unless configured; admins only by default; in the initial release for everyone; per-user rate limit and one question at a time (6 a minute, 60 an hour by default) | Search (B5), model route and instructions file (B6), the real check of the model-down message (C8) |
-| Image and CI | CI builds, smoke-tests, signs and pushes an image from `main` | No deployment definition lives in this repository |
-| Tests | Unit, integration and fuzz tests; coverage gate in CI; page-resilience tests for every page; a Playwright suite at 1024x768 with accessibility checks, opt-in locally and in a CI job that is not a required check | Checks on the real tablet (C5); make the browser job required if wanted |
+| Question panel (ADR-009) | Built; off unless configured; admins only by default; in the initial release for everyone; per-user limits (6 a minute, 60 an hour by default); balances still show when search or the model is down | Search (B5), model route and instructions file (B6), the real check of the model-down message (C8) |
+| Image and CI | CI builds, smoke-tests, signs and pushes an image from `main`; a `vX.Y.Z` tag publishes one named by the version; no release is tagged | No deployment definition lives in this repository |
+| Refresh jobs | Built: retries, rate-limit waits, size and time limits, partial answers refused, `data_stale` warnings, a state per service in the admin status | Nothing forwards the warnings to a person (open item) |
+| Backups | Built: `python -m app.backup` with checks and rotation, and a copy before each schema upgrade | Scheduling it and copying it off the host (open item); a restore on the real volume |
+| Tests | Unit, integration and fuzz tests; coverage gate in CI; page-resilience tests for every page; a Playwright suite at 1024x768 with accessibility checks and layout checks at 1366x768, opt-in locally and in a CI job that is not a required check | Checks on the real tablet (C5); make the browser job required if wanted |
 
 ## Milestones
 
@@ -71,7 +77,7 @@ housekeeping and the checks on the real tablet.
 | M3: Finances and Portfolio live | Finances code done; Portfolio code done, jobs scheduled (A11, 2026-11-04) | Finances needs the collector delivering (B4); Portfolio **at risk**: the two backends do not serve what the jobs call (B7, see "Findings of 2026-11-04") |
 | M3a: Question panel live for everyone | Code done, rate limit included (A10, 2026-11-04) | Needs search (B5), the model route (B6) and the panel checks below |
 | M4: Initial release available | Open | See the path below |
-| M5: Production-ready (two weeks unattended) | Open | Follows M4 |
+| M5: Production-ready (two weeks unattended) | Open | Follows M4; needs the daily backup scheduled and stale-data warnings reaching a person |
 
 ---
 
@@ -128,11 +134,11 @@ Each item is one small pull request.
 | A2 | **Done (#72).** README covers the question panel, search and indexer settings and the manual marks page, and its proxy example now carries the one-worker flag and a placeholder for the proxy network range instead of a fixed narrower range. The Dockerfile still ships a broader private range with the note to narrow it once the proxy network range is pinned (B2) | A wrong proxy range misreads client addresses; a second worker runs every scheduled job twice |
 | A3 | **Done (#76 and #74).** The tech spec no longer names `family_office` (documents come from llc-manager; the four backends are llc-manager, pp-security-master, xero_crypto and data-ingestor), the stale "stubs at Phase 0" docstring is corrected, and the plan's cadences state the 2 hour interval for holdings and positions | Plans that disagree with the code mislead the next reader |
 | A4 | **Done (#73).** The advisory behind the `py` entry (PYSEC-2022-42969) was withdrawn, so the audit no longer reports it against the locked version. The ignore flags are removed from both security workflows and the entry in `docs/known-vulnerabilities.md` is marked resolved, so no overdue entry remains to trip the release gate | A stale entry past its reassessment date trips the release gate |
-| A5 | **Built, waits on llc-manager #120 (not done).** Entity status labels: colour plus plain-English text, and "due within 60 days". Code reads the optional `compliance` object (`next_due_date`, `status`, `registered_agent_name`) in one module, `app/entity_status.py`, stores the status word in a new `entities.compliance_status` column (migration 3) and shows the label on the Entities list, entity detail and Home "Coming up". With no `compliance` in the response, pages render as before. | Phase 1 acceptance criterion. Cannot be called done until llc-manager #120 merges (or an equivalent) and the status words and 60 day window are agreed; re-check the field names and words in `tests/unit/test_entity_status.py` against the merged code. The browser (Playwright) cases for the labels are written but have not been run |
+| A5 | **Built, waits on llc-manager #120 (not done).** Entity status labels: colour plus plain-English text, and "due within 60 days". Code reads the optional `compliance` object (`next_due_date`, `status`, `registered_agent_name`) in one module, `app/entity_status.py`, stores the status word in a new `entities.compliance_status` column (migration 3) and shows the label on the Entities list, entity detail and Home "Coming up". With no `compliance` in the response, pages render as before. | Phase 1 acceptance criterion. Cannot be called done until llc-manager #120 merges (or an equivalent) and the status words and 60 day window are agreed; re-check the field names and words in `tests/unit/test_entity_status.py` against the merged code. The browser (Playwright) cases for the labels have since been run (2026-12-25). People and households are now left out of the Entities list and Home "Coming up" |
 | A6 | **Done (#75).** 45 page tests: each page renders with the cache stale or its backend returning 500 and shows the "last updated" label, never an error page | Phase 4 criterion |
-| A7 | **Done except two parts (#78).** Playwright is a dev-only extra. The suite (`-m e2e`, `tests/e2e/`) checks every page at 1024x768 (layout, text clipping, headings, labels, tap targets of 44 pixels, JavaScript-off readability, the back button, the two-click rule, axe-core accessibility), and 11 templates were raised to 44 pixel tap targets. Left: the CI job (`e2e.yml`) is not a required check, and 1366x768 and the real tablet are still checked by hand (C5) | Phase 4 criterion |
-| A8 | **Done (#79).** Deployment runbook at `docs/operations/runbook.md`: required settings, one worker, timezone, secrets by name, backup and restore of the SQLite file (the daily balance history is not a cache), scheduling the indexer, key rotation, how to read the admin refresh status. Written from the code and the Dockerfile; the backup, restore and scheduling examples have not been run on the real deployment (its "Not yet proven" list stays open) | The runbook is only as good as its first real run |
-| A9 | First release housekeeping: move `[Unreleased]` in the changelog under 0.1.0, tag, and confirm the image tag the deployment pins | Nothing is tagged yet |
+| A7 | **Done except two parts (#78).** Playwright is a dev-only extra. The suite (`-m e2e`, `tests/e2e/`) checks every page at 1024x768 (layout, text clipping, headings, labels, tap targets of 44 pixels, JavaScript-off readability, the back button, the two-click rule, axe-core accessibility), and 11 templates were raised to 44 pixel tap targets. Left: the CI job (`e2e.yml`) is not a required check, and the real tablet is still checked by hand (C5). Layout checks at 1366x768 were added on 2026-12-25 (#104) | Phase 4 criterion |
+| A8 | **Done (#79).** Deployment runbook at `docs/operations/runbook.md`: required settings, one worker, timezone, secrets by name, backup and restore of the SQLite file (the daily balance history is not a cache), scheduling the indexer, key rotation, how to read the admin refresh status. Written from the code and the Dockerfile; upgrade and roll back steps added 2026-12-25; the backup, restore, upgrade and scheduling steps have not been run on the real deployment (its "Not yet proven" list stays open) | The runbook is only as good as its first real run |
+| A9 | First release housekeeping: move `[Unreleased]` in the changelog under 0.1.0, tag, and confirm the image tag the deployment pins. A version tag now publishes an image named by the version (#104) | Nothing is tagged yet |
 | A10 | **Done (#77).** Per-user rate limit for the question panel (`CHAT_RATE_LIMIT_PER_MINUTE` 6 and `CHAT_RATE_LIMIT_PER_HOUR` 60 by default) and one question in flight per user, recorded in ADR-009 ("Rate limiting" and "Accepted limits"). The model-down message is a plain sentence and is covered by tests; the check with the real service stopped stays in C8 | Required: the panel is on for everyone (O2) |
 | A11 | **Done (#74).** `refresh_holdings` and `refresh_positions` are in `JOBS` on a 2 hour interval, and the Portfolio empty-state sentence is fixed | Required: Portfolio is in the release (O4) |
 
@@ -166,7 +172,7 @@ These need the deployed portal, real data or the real tablet.
 | C7 | Search: index one real document, then find it by what it says | Document search `#VERIFY` (ADR-008) |
 | C8 | Question panel: one real question answered with a source; an out-of-scope question is refused; with the model service stopped, a plain-English message appears and no error page | Question panel `#VERIFY` (ADR-009) |
 | C9 | The holdings figures on the Portfolio page and the crypto figures in the Digital currency section of the Finances page match the source systems; a backend returning 500 after a successful refresh shows the last figures with a "last updated" label (with no successful refresh yet the page says "Not updated yet" instead; cannot start until B7 is unblocked) | Portfolio data `#VERIFY` |
-| C10 | Entities and Home: confirm that individual and household entries do not appear on the Entities list or in Home's "coming up" list. llc-manager's entity types include both kinds (verified), and the portal applies no entity-type filter to those two pages (verified); whether llc-manager's list returns them is not verified | Entity cache `#VERIFY` |
+| C10 | Entities and Home: individual and household entries are now left out of the Entities list and Home's "coming up" list (they still show as owners, in documents by entity and on their own page). Confirm on real data that llc-manager returns them with the types `individual` and `household`, which is how the portal recognises them; whether its list returns them at all is not verified | Entity cache `#VERIFY` |
 
 ### D. Decisions (made 2026-11-03)
 
@@ -222,8 +228,8 @@ and B5 above.
 ### Suggested order
 
 1. A1 to A4 (done).
-2. B1 to B3, then deploy (B2) with Documents, Entities and Home. This is the
-   first point the primary users can open the portal.
+2. B1 to B3, then deploy (B2) with Documents, Entities and Home, with the daily
+   backup scheduled. This is the first point the primary users can open the portal.
 3. A5 and A9 while the first deployment runs (A6, A7 and A8 are done); C1 to C3 as soon as it is up.
 4. B5 (search stack) and B6 (model route); the rate limit (A10) is in place
    before the panel is switched on for everyone; then C7 and C8.
@@ -233,7 +239,7 @@ and B5 above.
 
 Steps 4 to 6 are independent of each other and can run in parallel.
 
-### Open items (2026-11-07)
+### Open items (updated 2026-12-25)
 
 - **Entity compliance summary (A5, B3).** The llc-manager change that adds a
   computed compliance summary to entity responses is in review as llc-manager
@@ -251,6 +257,31 @@ Steps 4 to 6 are independent of each other and can run in parallel.
   cadence per provider (B4).
 - **Portfolio scope (O5).** Chosen provisionally; the owner can revisit it. A
   per-security table for all institutions needs the collector to carry holdings.
+- **Real tablet with real Authentik (with C1 and C5).** Let a session expire and
+  press Enter in the document search: the sign-in page should appear. Sign out and
+  press Back: no figures or names should show. Ask a question and open another
+  section before the answer: the log should show `chat_abandoned`. #ASSUME the
+  sign-in page is on the same scheme, host and port as the token issuer. #VERIFY
+  on the deployment (ADR-005, amendment 2026-12-25).
+- **Proxy access logs.** Search words are in the page address. The portal cuts
+  query strings from its own log; the reverse proxy's access log must drop them
+  too. Not verified; it is set in the infrastructure repository.
+- **Daily backup.** The command exists. Running it every day and copying the files
+  off the host are not set up in this repository. The daily balance history cannot
+  be fetched again.
+- **Stale-data warnings.** The portal logs `data_stale` once a day for each
+  dataset or provider that stopped updating, and nothing forwards it to a person.
+  The check runs in the portal's own scheduler, so a stopped scheduler warns
+  nobody. The original plan asked for a "data refresh paused" alert for the admin;
+  the admin refresh status reports whether the scheduler is running, but it
+  alerts nobody.
+- **What the health check should cover.** `/health` says only that the process is
+  up, not that the database can be read, the scheduler runs or the data is fresh.
+  A failing health check can restart the container, so what belongs in it needs a
+  decision.
+- **What "change from last month" means (US-003).** Not settled: for example, which
+  two days are compared, and how an account that was added or closed in between
+  counts. Not decided and not built.
 
 ---
 
@@ -346,6 +377,8 @@ detail pages. Documents are the highest-frequency use case for primary users
 
 - [x] `refresh_documents` job calling `llc-manager` every 12 hours
 - [x] Documents section: folders by category and by entity, name search (HTMX)
+- [x] Find by any word of the name, folder or owner; search what documents say
+  (needs B5)
 - [x] Inline PDF preview through the portal
 - [x] File download through the portal
 - [x] Confidential documents hidden from Viewers
@@ -368,8 +401,8 @@ detail pages. Documents are the highest-frequency use case for primary users
 **Acceptance criteria**:
 
 - [ ] All seven categories are visible (Estate Planning, LLCs, Trusts, Tax Returns,
-  Insurance, Personal records, Other); categories come from the backend data, so
-  confirm the names it sends (B3)
+  Insurance, Personal records, Other): the portal shows all seven folders, empty
+  ones included; confirm that the backend sends these names (B3)
 - [ ] PDF opens inline with a visible download button on the tablet (C2)
 - [ ] Download works on the tablet without triggering a new browser window (C2)
 
@@ -386,6 +419,8 @@ holdings. Balances arrive from a collector through the key-authenticated intake
 (ADR-003 and ADR-005 amendments of 2026-10-05); the portal never contacts the
 upstream commercial systems. Holdings come from `pp-security-master` (alpha) and
 crypto positions from `xero_crypto` (shown in the Finances page's Digital currency section), both read through the refresh jobs.
+Before the holdings figures are trusted, agree with `pp-security-master` what a
+partial and a total failure look like, so that the age label is right (with B7).
 
 **Alpha risk**: `pp-security-master` may have API instability. The cache layer
 (ADR-003) means instability shows as stale data, not user-visible errors.
@@ -401,8 +436,11 @@ crypto positions from `xero_crypto` (shown in the Finances page's Digital curren
 - [x] `refresh_holdings` and `refresh_positions` functions, triggerable by an admin
 - [x] Holdings and positions jobs on a 2 hour schedule (A11)
 - [ ] Holdings and positions backends connected (B7)
-- [ ] Portfolio performance chart with a market comparison and a sector chart
-  (not in the initial release)
+- [ ] Portfolio performance chart with a market comparison (1-month, 6-month and
+  1-year ranges) and a sector chart (not in the initial release)
+- [ ] A portfolio snapshot on Home (in the project vision; not built)
+- [ ] An asset allocation chart on Finances (the totals by type of account are
+  shown as a table)
 - [ ] Net worth that includes home, vehicles and loans (not planned for the first
   release; the page says what is left out)
 
@@ -429,7 +467,7 @@ crypto positions from `xero_crypto` (shown in the Finances page's Digital curren
 
 ## Phase 4: Resilience and polish
 
-**Status: mostly built.** Remaining: A5 (built, waits on llc-manager #120), A9, the plain-language session prompt, and C5 to C9.
+**Status: mostly built.** Remaining: A5 (built, waits on llc-manager #120), A9, the rest of the expired-session work, the backup and warning items, and C5 to C9.
 
 ### Objective
 
@@ -439,7 +477,7 @@ state, add browser tests, and prepare production deployment.
 ### Deliverables
 
 - [x] Degraded and empty states tested on every page (A6)
-- [ ] Tablet layout verified at 1024x768 landscape and 1366x768 (1024x768 is automated in A7; 1366x768 and the real tablet remain, C5)
+- [ ] Tablet layout verified at 1024x768 landscape and 1366x768 (both automated; the real tablet remains, C5)
 - [x] Accessibility check, at least WCAG 2.1 AA, for all pages (A7: axe-core in the browser suite; a person still looks on the tablet, C5)
 - [x] Browser test suite (Playwright, dev-only) covering all sections, the back button and JavaScript-off readability (A7); the CI job is not a required check
 - [x] Question panel rate limit and model-down behaviour (A10; the real-service check is C8)
@@ -449,7 +487,14 @@ state, add browser tests, and prepare production deployment.
 - [x] Deployment runbook (A8, #79; its commands are not yet run on the real deployment)
 - [ ] Changelog under a version, tag, and the OpenSSF baseline files reviewed (A9)
   (LICENSE, SECURITY.md, CONTRIBUTING.md and README exist)
-- [ ] Plain-language prompt when the session expires
+- [ ] Plain-language prompt when the session expires. Partly done (2026-12-25): a
+  refused page says the person may need to sign in again and links home, Enter in
+  the document search reaches the sign-in page, and a failed search or view
+  switch says so with a link. Not tried with real Authentik
+- [x] Checked backup command and a copy before schema upgrades (#104)
+- [ ] The daily backup scheduled and copied off the host
+- [ ] Stale-data warnings reach a person
+- [ ] The runbook followed by someone other than its author
 
 ### Success criteria
 
@@ -458,6 +503,11 @@ state, add browser tests, and prepare production deployment.
 - All browser tests pass at the 1024x768 viewport (A7)
 - CI passes including the coverage gate
 - The system runs two weeks without manual intervention (M5)
+- Both primary users say, without being asked leading questions, that the portal
+  is easy to use
+- On the tablet, a page first shows within 1.5 seconds on a 10 Mbps connection and
+  a search answers within 500 ms (not measured; the server's share of the page
+  time is tested)
 
 ## Phase 5: Ask
 
@@ -494,8 +544,9 @@ says search is off) and B6 to turn it on, and the checks in C8.
 | Question panel enabled for everyone before a rate limit exists | Low | Medium | Mitigated: the per-user limit and one question at a time are in code (A10, #77). The limiter is in memory, so it assumes one worker, which the Dockerfile sets |
 | Search stack not deployed | Medium | High | B5 is on the critical path; without it search is off and the question panel cannot answer from documents |
 | PDF preview misbehaves in the tablet's browser | Medium | High | Test on the real tablet early (C2); download remains as the fallback |
-| The SQLite file is lost and the daily balance history with it | Low | High | Backup and restore in the runbook (A8, #79; not yet run on the real deployment); the file is not a cache |
-| Tablet layout problems that tests on a desktop never show | Medium | Medium | Browser checks at 1024x768 are built (A7, #78) but run in a non-required CI job; a look on the tablet is still needed (C5) |
+| The SQLite file is lost and the daily balance history with it | Low | High | Backup command with checks (#104) and restore steps in the runbook; scheduling it and copying it off the host are open items; no restore has been run on the real deployment |
+| Tablet layout problems that tests on a desktop never show | Medium | Medium | Browser checks at 1024x768 and 1366x768 are built (A7, #104) but run in a non-required CI job; a look on the tablet is still needed (C5) |
+| The scheduler stops and everything goes stale unnoticed | Low | High | Pages label old data and the admin status says whether the scheduler runs; nothing alerts anyone (open items) |
 | A provider stops delivering and its last rows stay | Low | Low | Accepted limitation: documented in the balance storage code; a retire action can be added if it happens |
 
 ## Definition of done
@@ -531,3 +582,4 @@ The initial release (M4) is done when:
 - [ADR-007: Live document file proxy](../architecture/adr/adr-007-live-document-file-proxy.md)
 - [ADR-008: Document search](../architecture/adr/adr-008-document-search.md)
 - [ADR-009: Chat live model call](../architecture/adr/adr-009-chat-live-model-call.md)
+- [Operations Runbook](../operations/runbook.md)
