@@ -978,6 +978,7 @@ dependencies = [
     { name = "python-multipart", version = "0.0.37", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "qdrant-client" },
     { name = "structlog" },
+    { name = "tzdata" },
     { name = "uvicorn", version = "0.54.0", source = { registry = "https://pypi.org/simple" }, extra = ["standard"], marker = "python_full_version < '3.11'" },
     { name = "uvicorn", version = "0.58.0", source = { registry = "https://pypi.org/simple" }, extra = ["standard"], marker = "python_full_version >= '3.11'" },
 ]
@@ -1032,6 +1033,7 @@ requires-dist = [
     { name = "qdrant-client", specifier = ">=1.19" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.4" },
     { name = "structlog", specifier = ">=24.0" },
+    { name = "tzdata", specifier = ">=2026.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]
 provides-extras = ["dev"]

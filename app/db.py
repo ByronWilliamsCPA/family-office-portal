@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -122,6 +123,13 @@ CREATE TABLE IF NOT EXISTS balances_daily (
 """
 
 
+# How long one copy of the database may wait before it is given up.
+COPY_TIMEOUT_SECONDS = 60.0
+
+# SQLite's code for "the copy is complete" (a named constant only from 3.11).
+_SQLITE_DONE = 101
+
+
 def _apply_pragmas(conn: sqlite3.Connection) -> None:
     """Set WAL journaling and the busy timeout on a synchronous connection.
 
@@ -186,19 +194,98 @@ def schema_version(conn: sqlite3.Connection) -> int:
     return int(row[0]) if row else 0
 
 
+def remove_database_file(path: Path) -> None:
+    """Delete a database file and whatever SQLite left beside it.
+
+    Args:
+        path (Path): Database file; nothing happens for files that are absent.
+    """
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        path.with_name(f"{path.name}{suffix}").unlink(missing_ok=True)
+
+
+def copy_database(
+    conn: sqlite3.Connection,
+    target: Path,
+    *,
+    timeout_seconds: float = COPY_TIMEOUT_SECONDS,
+) -> None:
+    """Write a consistent copy of an open database to a new file.
+
+    The copy is one self-contained file (no ``-wal`` or ``-shm`` beside it),
+    readable only by the user that made it, because it holds balances.
+
+    Args:
+        conn (sqlite3.Connection): Database to copy; it may be in use.
+        target (Path): File to create. An existing file is replaced.
+        timeout_seconds (float): Stop waiting after this long. SQLite's backup
+            retries a locked source without end, so without a limit a stuck
+            lock would leave the caller waiting with nothing logged. A wait
+            that runs out ends in ``sqlite3.OperationalError``; a copy that
+            is complete is kept however long it took.
+    """
+    deadline = time.monotonic() + timeout_seconds
+
+    def _in_time(status: int, _remaining: int, _total: int) -> None:
+        if status != _SQLITE_DONE and time.monotonic() > deadline:
+            msg = "copying the database took too long"
+            raise sqlite3.OperationalError(msg)
+
+    remove_database_file(target)
+    target.touch(mode=0o600)
+    copy = sqlite3.connect(target)
+    try:
+        conn.backup(copy, progress=_in_time)
+        # The copy inherits WAL mode, which would leave side files behind.
+        copy.execute("PRAGMA journal_mode=DELETE")
+    finally:
+        copy.close()
+
+
+def _copy_before_migrating(conn: sqlite3.Connection, path: str, version: int) -> None:
+    """Keep a copy of the database as it was before an upgrade.
+
+    The copy is named for the version being upgraded from, so a second try
+    after a half-finished upgrade does not replace the original. It takes its
+    name only once it is whole, so a try that fails leaves an earlier copy as
+    it was.
+
+    #CRITICAL: data integrity: ``balances_daily`` cannot be fetched again, so
+    an upgrade that cannot make this copy stops the start and leaves the
+    database as it was. #VERIFY: tests/unit/test_db.py.
+
+    Args:
+        conn (sqlite3.Connection): Open connection to the database.
+        path (str): SQLite database file path.
+        version (int): Schema version the database is at now.
+    """
+    target = Path(f"{path}.before-upgrade-from-v{version}")
+    partial = target.with_name(f"{target.name}.partial")
+    try:
+        copy_database(conn, partial)
+        partial.replace(target)
+    finally:
+        remove_database_file(partial)
+
+
 def init_schema(path: str) -> None:
     """Create the database, then apply any migrations it has not run yet.
 
-    Safe to call on every startup.
+    Safe to call on every startup. A database that already existed is copied
+    to ``<path>.before-upgrade-from-v<number>`` before it is upgraded.
 
     Args:
         path (str): SQLite database file path.
     """
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    file = Path(path)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    existed = file.is_file() and file.stat().st_size > 0
     conn = connect_sync(path)
     try:
-        conn.executescript(_SCHEMA)
         current = schema_version(conn)
+        if existed and current < MIGRATIONS[-1][0]:
+            _copy_before_migrating(conn, path, current)
+        conn.executescript(_SCHEMA)
         for version, script in MIGRATIONS:
             if version <= current:
                 continue

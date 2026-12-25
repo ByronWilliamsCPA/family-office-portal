@@ -256,3 +256,70 @@ def test_migration_three_adds_compliance_status_to_an_older_database(
     assert version >= 3
     assert "compliance_status" in columns
     assert row == ("Example LLC", "2026-12-01", None)
+
+
+def test_a_new_database_is_not_copied(tmp_db_path: Path) -> None:
+    """Only an upgrade of an existing database makes a copy."""
+    db.init_schema(str(tmp_db_path))
+    db.init_schema(str(tmp_db_path))
+    assert not list(tmp_db_path.parent.glob("*.before-upgrade*"))
+
+
+def test_an_upgrade_keeps_a_copy_of_the_older_database(tmp_db_path: Path) -> None:
+    """The copy holds the data and the schema number from before the upgrade."""
+    latest = db.MIGRATIONS[-1][0]
+    with sqlite3.connect(tmp_db_path) as conn:
+        conn.executescript(db._SCHEMA)  # noqa: SLF001
+        conn.executescript(db.MIGRATIONS[0][1])
+        conn.execute("PRAGMA user_version = 1")
+        conn.execute(
+            "INSERT INTO balances_daily (date, account_id, category, "
+            "value_cents, as_of) "
+            "VALUES ('2026-11-01', 'a1', 'Cash', 100, '2026-11-01')"
+        )
+    db.init_schema(str(tmp_db_path))
+    copy = tmp_db_path.with_name(f"{tmp_db_path.name}.before-upgrade-from-v1")
+    with sqlite3.connect(copy) as conn:
+        assert db.schema_version(conn) == 1
+        assert conn.execute("SELECT COUNT(*) FROM balances_daily").fetchone() == (1,)
+    with sqlite3.connect(tmp_db_path) as conn:
+        assert db.schema_version(conn) == latest
+
+
+def test_an_upgrade_that_cannot_be_copied_changes_nothing(
+    tmp_db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a copy the start stops and the database stays as it was."""
+    with sqlite3.connect(tmp_db_path) as conn:
+        conn.executescript(db._SCHEMA)  # noqa: SLF001
+
+    def _full(*_args: object) -> None:
+        msg = "database or disk is full"
+        raise sqlite3.OperationalError(msg)
+
+    monkeypatch.setattr(db, "copy_database", _full)
+    with pytest.raises(sqlite3.OperationalError):
+        db.init_schema(str(tmp_db_path))
+    with sqlite3.connect(tmp_db_path) as conn:
+        assert db.schema_version(conn) == 0
+
+
+def test_a_failed_copy_leaves_the_earlier_one_whole(
+    tmp_db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retry that runs out of disk must not destroy the first recovery copy."""
+    with sqlite3.connect(tmp_db_path) as conn:
+        conn.executescript(db._SCHEMA)  # noqa: SLF001
+    copy = tmp_db_path.with_name(f"{tmp_db_path.name}.before-upgrade-from-v0")
+    copy.write_bytes(b"first recovery copy")
+
+    def _half(_conn: object, target: Path) -> None:
+        target.write_bytes(b"half")
+        msg = "database or disk is full"
+        raise sqlite3.OperationalError(msg)
+
+    monkeypatch.setattr(db, "copy_database", _half)
+    with pytest.raises(sqlite3.OperationalError):
+        db.init_schema(str(tmp_db_path))
+    assert copy.read_bytes() == b"first recovery copy"
+    assert sorted(p.name for p in tmp_db_path.parent.glob("*.before*")) == [copy.name]

@@ -132,28 +132,56 @@ commands again from the chunk files and the knowledge-base file.
 
 ### Take a backup
 
-The database runs in WAL mode, so copying the `.db` file alone can miss recent
-writes that sit in the `-wal` file. Use SQLite's own online backup, which reads a
-consistent snapshot while the portal keeps running. This is a procedure for the
-operator to run from the host that holds the data volume; write the backup to a
-different disk or host afterwards.
+The portal image has a backup command. It copies the database while the portal
+keeps running, checks the copy, and only then deletes the oldest copies:
 
 ```bash
-sqlite3 "<data-dir>/<database-file>" ".backup '<backup-dir>/portal-$(date +%Y%m%d-%H%M).db'"
+docker exec <portal-container> python -m app.backup <backup-directory>
 ```
 
-`VACUUM INTO` also produces a consistent copy (it fails if the target file exists):
+`<backup-directory>` must already exist and be writable by the container user
+(UID 65532), so mount one from a different disk than the data volume. Each run
+writes `portal-YYYYMMDD-HHMMSS.db` (UTC), one self-contained file readable only
+by that user, and keeps the newest 30 (`--keep N` changes that). Other files in
+the directory are never touched. Keeping a second copy on another host, and
+running the command every day, are jobs for the infrastructure repository.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | A checked backup was written and the oldest beyond the limit were deleted |
+| 1 | Something needs a person. No earlier backup was deleted |
+| 2 | Not set up: `SQLITE_PATH` or the directory does not exist, or `--keep` is below 1 (`backup_not_ready`) |
+
+Treat exit 1 as urgent. The log line says which case it is:
+
+| Log event | What happened | What to do |
+| --- | --- | --- |
+| `backup_history_lost` | A past day's amount or currency, or a whole provider on any day, that a kept backup holds is missing or different in the database. The line gives the dates and the backups that hold them (`held_by`). The new copy is set aside as `*.db.refused` | Find out why before anything else. Every later run fails the same way until the database holds that history again. If the change is understood and accepted (for example, a deliberate restore of an older copy), move the `held_by` backups to a safe place outside the directory |
+| `backup_unreadable` | An earlier backup could not be opened, so it could not be checked. The new backup was written | Look at the named files (often their owner or mode after a copy made as root). Fix or move them |
+| `backup_dated_in_the_future` | A kept backup is named later than now: a clock was wrong. The new backup was written | Check the host clock, then rename or move the named files |
+| `backup_rotation_failed` | The new backup was written, but the named old files could not be deleted | Check their owner and the directory's permissions |
+| `backup_failed` | No backup was written: the database could not be copied or failed SQLite's integrity check, the disk is full, the directory cannot be written, or another run is still going (`reason=already_running`) | Fix the cause and run it again |
+
+While runs are refused, no new backup is made, and the `*.db.refused` files are
+the only copies of the newest days. Do not delete them. Do not restore one as it
+is either: it lacks the history it was refused for. A later refused copy
+replaces an earlier one only when it holds everything in it.
+
+Today's figures can change until the day is over, so a same-day delivery never
+raises an alarm. If a wrong clock left a row dated in the future, delete the
+row, then move the backups that hold it out of the directory.
+
+Start-up also makes one copy of its own: before it upgrades the database schema
+it writes `<database-file>.before-upgrade-from-v<number>` beside the database,
+and if that copy cannot be made the portal does not start and the database is
+unchanged.
+
+If the command cannot be used, SQLite's own online backup reads the same
+consistent snapshot. Copying the `.db` file alone can miss recent writes that sit
+in the `-wal` file.
 
 ```bash
-sqlite3 "<data-dir>/<database-file>" "VACUUM INTO '<backup-dir>/portal-copy.db'"
-```
-
-The runtime image is distroless and has no `sqlite3` command. If the host has none
-either, Python's built-in backup call works from inside the container (it writes to
-a path the container user can write, such as the data volume):
-
-```bash
-docker exec <portal-container> python -c "import sqlite3; s=sqlite3.connect('<database-path-in-container>'); d=sqlite3.connect('<backup-path-in-container>'); s.backup(d); d.close(); s.close()"
+sqlite3 "<data-dir>/<database-file>" ".backup '<backup-dir>/portal-manual.db'"
 ```
 
 ### How often
@@ -172,8 +200,8 @@ sqlite3 "<backup-file>" "PRAGMA user_version;"
 ```
 
 Expect `ok` from the first, a row count and date range that match what you expect
-(the count should only grow from backup to backup), and a `user_version` equal to
-the highest migration number in `app/db.py` (2 at the time of writing). Test a
+(each backup holds every day the one before it held), and a `user_version` equal to
+the highest migration number in `app/db.py`. Test a
 restore on a scratch copy now and then, so the first time you restore is not an
 emergency.
 
@@ -182,7 +210,8 @@ emergency.
 1. Stop the portal container, so nothing writes while you replace the file.
 2. Move the old database aside together with its `-wal` and `-shm` files; do not
    delete them yet.
-3. Copy the chosen backup to the path in `SQLITE_PATH`.
+3. Copy the chosen backup (a `.db` file; a `.db.refused` one lacks history) to
+   the path in `SQLITE_PATH`.
 4. Make the file readable and writable by the container user (UID 65532 in the
    image), as the Dockerfile notes for the data volume.
 5. Start the portal. Start-up applies any missing schema migrations and the
@@ -190,6 +219,21 @@ emergency.
    `account_balances`.
 6. Check `/health`, open Finances, and compare the trend against the backup's
    `balances_daily` date range.
+
+To go back to an older image after a schema upgrade, restore the
+`<database-file>.before-upgrade-from-v<number>` copy in the same way: an older
+image does not understand a newer schema. Balances delivered since the upgrade
+are not in that copy.
+
+## Releasing
+
+1. Set the version in `pyproject.toml` and `app/__init__.py`, date that section of
+   `CHANGELOG.md`, and merge.
+2. Tag that commit on `main` as `vX.Y.Z` and push the tag. The Build Image
+   workflow checks the tag against `pyproject.toml`, then publishes and signs the
+   image tagged `X.Y.Z`. It does not move `latest`, the date tag or the `sha-`
+   tags that the main build published.
+3. Pin that version in the infrastructure repository.
 
 ## Scheduling the indexer and tax-law commands
 

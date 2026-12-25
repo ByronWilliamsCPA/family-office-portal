@@ -23,6 +23,9 @@ dependencies = [
     "pydantic-settings>=2.5",
     "qdrant-client>=1.19",
     "pillow>=11.0",
+    # Time zone names for DISPLAY_TIMEZONE, so they never depend on what the
+    # base image happens to contain.
+    "tzdata>=2026.1",
 ]
 
 [project.optional-dependencies]

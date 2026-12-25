@@ -30,13 +30,16 @@ RUN curl -fsSL -o /usr/local/bin/tailwindcss \
     && echo "${TAILWIND_SHA256}  /usr/local/bin/tailwindcss" | sha256sum -c - \
     && chmod +x /usr/local/bin/tailwindcss
 
+# Compile bytecode here: the runtime never writes it (PYTHONDONTWRITEBYTECODE),
+# so without it every start, backup and indexer run compiles from source again.
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN uv sync --frozen --no-dev --no-install-project --compile-bytecode
 
 COPY app ./app
 COPY templates ./templates
 COPY static ./static
-RUN tailwindcss -i static/css/input.css -o static/css/output.css --minify
+RUN tailwindcss -i static/css/input.css -o static/css/output.css --minify \
+    && /app/.venv/bin/python -m compileall -q app
 
 # =============================================================================
 # Stage 2: runtime (distroless, no shell)

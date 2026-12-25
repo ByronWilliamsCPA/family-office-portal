@@ -83,6 +83,7 @@ app/
   scheduler.py         # APScheduler setup; refresh and snapshot jobs; write lock
   balances.py          # Balance intake storage: cents, provider replace, daily snapshot
   db.py                # SQLite connection factory, schema init (WAL + busy_timeout)
+  backup.py            # `python -m app.backup <dir>`: checked, rotated copies
 templates/
   base.html            # Shared layout and five-section navigation
   pages/               # Full-page Jinja2 templates (browser-navigable URLs)

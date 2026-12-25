@@ -264,23 +264,21 @@ def load_settings() -> Settings:
 _WARNED_ZONES: set[str] = set()
 
 
-def display_zone(settings: Settings | None = None) -> ZoneInfo | timezone:
-    """Return the configured display time zone, falling back to UTC.
+def zone_named(name: str) -> ZoneInfo | timezone:
+    """Return the time zone called ``name``, falling back to UTC.
 
     ``ZoneInfo`` raises ``ZoneInfoNotFoundError`` for an unknown name,
     ``ValueError`` for a malformed one, and an ``OSError`` such as
     ``IsADirectoryError`` for a name like ``America`` when the ``tzdata``
     package is installed. All three fall back to UTC with one warning per
-    name. Settings are loaded outside that guard, so a settings error is never
-    mistaken for a bad zone name.
+    name.
 
     Args:
-        settings (Settings | None): Settings to read; loaded when omitted.
+        name (str): IANA time zone name.
 
     Returns:
-        ZoneInfo | timezone: The display zone, or UTC when it is unusable.
+        ZoneInfo | timezone: The zone, or UTC when the name is unusable.
     """
-    name = (settings or load_settings()).display_timezone
     try:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError, OSError):
@@ -292,6 +290,21 @@ def display_zone(settings: Settings | None = None) -> ZoneInfo | timezone:
                 fallback="UTC",
             )
         return timezone.utc
+
+
+def display_zone(settings: Settings | None = None) -> ZoneInfo | timezone:
+    """Return the configured display time zone, falling back to UTC.
+
+    Settings are loaded before the zone is looked up, so a settings error is
+    never mistaken for a bad zone name.
+
+    Args:
+        settings (Settings | None): Settings to read; loaded when omitted.
+
+    Returns:
+        ZoneInfo | timezone: The display zone, or UTC when it is unusable.
+    """
+    return zone_named((settings or load_settings()).display_timezone)
 
 
 def local_today() -> date:
