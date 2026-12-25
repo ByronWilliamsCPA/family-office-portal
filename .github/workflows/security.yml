@@ -62,9 +62,9 @@ jobs:
         run: uv run bandit -c pyproject.toml -r app
 
       - name: Run pip-audit
-        # No accepted vulnerability is open, so there are no ignore flags.
-        # pip-audit does not read an ignore list from pyproject.toml: an
-        # accepted vulnerability needs a dated entry in
-        # docs/known-vulnerabilities.md AND the same --ignore-vuln flag here
-        # and in security-analysis.yml.
-        run: uv run pip-audit
+        # One --ignore-vuln flag per Active entry in
+        # docs/known-vulnerabilities.md, the same here, in
+        # security-analysis.yml and in [tool.pip-audit] in pyproject.toml
+        # (read by the org reusable CI workflow, not by pip-audit itself).
+        # tests/unit/test_accepted_vulnerabilities.py fails when they differ.
+        run: uv run pip-audit --ignore-vuln CVE-2026-137940

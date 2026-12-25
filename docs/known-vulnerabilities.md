@@ -22,11 +22,26 @@ older than 60 days regardless of reassessment status.
 
 ## Active Entries
 
-_None._ No accepted vulnerability is open, so the security workflows run
-`pip-audit` with no `--ignore-vuln` flags. When one is accepted, add its entry
-here and the same flag in both `.github/workflows/security.yml` and
-`.github/workflows/security-analysis.yml` (pip-audit does not read an ignore
-list from `pyproject.toml`).
+Each accepted vulnerability has an entry here and the same id in three places:
+the `--ignore-vuln` flags in `.github/workflows/security.yml` and
+`.github/workflows/security-analysis.yml`, and `[tool.pip-audit]` in
+`pyproject.toml` (which the org reusable CI workflow reads; pip-audit itself does
+not). `tests/unit/test_accepted_vulnerabilities.py` fails when they differ. When
+an entry is resolved, remove the id from all three and move the entry below.
+
+| Field | Value |
+| --- | --- |
+| CVE | CVE-2026-137940 (alias GHSA-rr9w-vmjp-9cg9) |
+| Package | pillow@13.0.0 (and 12.3.0 on Python 3.10) |
+| Severity | MEDIUM |
+| CVSS | Vector only: CVSS:4.0/AV:L/AC:H/AT:P/PR:N/UI:P/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N (availability only) |
+| Affected versions | every release up to and including 13.0.0 |
+| Fixed in | no fixed release available; the fix is merged upstream (Pillow pull request 10641) but not released as of 2026-12-25 |
+| First detected | 2026-12-24 |
+| Reassessment due | 2027-02-22 (60 days from first detected) |
+| Mitigation | Not reachable in the portal. The flaw is a crash in `PIL.ImageMath` integer divide and modulo on a crafted mode `I` image. The portal never calls `ImageMath`. `app/chat/images.py`, the only code that uses Pillow, opens only the JPEG, PNG, WebP, GIF and BMP decoders, so the TIFF route described in the advisory is refused, and it writes only JPEG. (Pillow 12.3.0 uses `ImageMath` in its animated GIF writer, which the portal never runs; Pillow 13.0.0, the version in the Python 3.12 image, does not use it at all.) Tests check that preparing each accepted format never evaluates `ImageMath` and that the crafted TIFF is refused. |
+| Action when fixed | Upgrade pillow in `uv.lock` to the first fixed release, then resolve this entry. |
+| Tracking | [python-pillow/Pillow#10641](https://github.com/python-pillow/Pillow/pull/10641) |
 
 ## Resolved Entries
 

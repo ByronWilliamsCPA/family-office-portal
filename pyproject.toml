@@ -162,6 +162,19 @@ exclude_dirs = ["tests", ".venv", ".worktrees"]
 skips = []
 
 # ---------------------------------------------------------------------------
+# pip-audit
+# ---------------------------------------------------------------------------
+
+# Accepted vulnerabilities. pip-audit does not read this table: the org reusable
+# CI workflow does, and turns each id into an --ignore-vuln flag. Every id needs
+# a dated Active entry in docs/known-vulnerabilities.md and the same flag in
+# .github/workflows/security.yml and security-analysis.yml.
+[tool.pip-audit]
+ignore-vuln = [
+    "CVE-2026-137940",  # pillow ImageMath; not reachable, no fixed release yet
+]
+
+# ---------------------------------------------------------------------------
 # interrogate
 # ---------------------------------------------------------------------------
 
