@@ -19,7 +19,7 @@ import pytest
 
 from app.config import local_today
 from app.templating import friendly_date
-from tests.unit.chat_fakes import random_key, write_instructions
+from tests.unit.chat_fakes import connect_search, random_key, write_instructions
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -538,6 +538,7 @@ async def test_home_sections_are_in_order_of_importance(
     client: httpx.AsyncClient, db: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Money and deadlines first, then documents, questions and the details."""
+    connect_search(monkeypatch)
     monkeypatch.setenv("LLM_BASE_URL", "http://chat.test")
     monkeypatch.setenv("LLM_API_KEY", random_key())
     monkeypatch.setenv("CHAT_INSTRUCTIONS_PATH", str(write_instructions(tmp_path)))

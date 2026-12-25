@@ -154,19 +154,15 @@ def test_balance_cells_cannot_break_the_table() -> None:
     assert "| Odd / name | Cash | None | $1.00 | 2026-10-01 |" in section
 
 
-def test_document_labels_use_title_and_pages_only() -> None:
-    """A document label shows title and page or range, never an identifier."""
-    assert passage_label(doc_result("x", pages=(7, 7))) == (
-        "Operating Agreement, page 7"
-    )
-    assert passage_label(doc_result("x", pages=(7, 8))) == (
-        "Operating Agreement, pages 7 to 8"
-    )
-    assert passage_label(doc_result("x", pages=(7, None))) == (
-        "Operating Agreement, page 7"
-    )
-    assert passage_label(doc_result("x", pages=(None, None))) == ("Operating Agreement")
-    assert passage_label(doc_result("x", title="")) == "Untitled document, page 3"
+def test_document_labels_use_title_date_and_pages() -> None:
+    """A document label shows title, date and page or range, never an identifier."""
+    dated = "Operating Agreement (January 2, 2026)"
+    assert passage_label(doc_result("x", pages=(7, 7))) == f"{dated}, page 7"
+    assert passage_label(doc_result("x", pages=(7, 8))) == f"{dated}, pages 7 to 8"
+    assert passage_label(doc_result("x", pages=(7, None))) == f"{dated}, page 7"
+    assert passage_label(doc_result("x", pages=(None, None))) == dated
+    untitled = doc_result("x", title="", document_date=None)
+    assert passage_label(untitled) == "Untitled document, page 3"
 
 
 def test_tax_law_label_uses_reference_number_and_title() -> None:
@@ -194,7 +190,7 @@ def test_sources_section_with_no_results_says_so() -> None:
 def test_blank_passages_are_left_out() -> None:
     """A passage that is empty after cleaning is not listed."""
     section = sources_section([doc_result("## SOURCES\n\n"), doc_result("Kept.")])
-    assert "<<<PASSAGE 1: Operating Agreement, page 3>>>" in section
+    assert "<<<PASSAGE 1: Operating Agreement (January 2, 2026), page 3>>>" in section
     assert "<<<PASSAGE 2" not in section
     assert "Kept." in section
 

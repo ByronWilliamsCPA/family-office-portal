@@ -24,7 +24,7 @@ tests/unit/test_chat_balances.py checks cents to dollars and the totals.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -32,11 +32,26 @@ from app.balances import from_cents
 from app.db import get_connection
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     import aiosqlite
 
 USD = "USD"
 OVERALL_LABEL = "All US dollar accounts"
 _WORD = re.compile(r"[a-z0-9]+")
+_POSSESSIVE = re.compile("['\u2019]s\\b")
+# A simple keyword match, not an intent check (ADR-009).
+_BALANCE_WORDS = re.compile(
+    r"\b(balances?|totals?|worth|how much|value|cash)\b", re.IGNORECASE
+)
+# What each intake category's total is called, in the order they are listed.
+_CATEGORY_LABELS = {
+    "Cash": "All cash accounts",
+    "Investments": "All investment accounts",
+    "Retirement": "All retirement accounts",
+    "Alternatives": "All alternative investment accounts",
+    "Digital currency": "All digital currency accounts",
+}
 
 
 @dataclass(frozen=True)
@@ -68,11 +83,14 @@ class BalanceTotal:
         label (str): What the total covers, for example "All US dollar accounts".
         amount (Decimal): Total in US dollars.
         as_of (str): Date of the oldest value counted in the total.
+        category (str | None): The category it adds up; None for the overall
+            total.
     """
 
     label: str
     amount: Decimal
     as_of: str
+    category: str | None = None
 
 
 @dataclass(frozen=True)
@@ -103,13 +121,52 @@ class BalanceTable:
         """
         return self.totals[0] if self.totals else None
 
+    def totals_for(self, question: str) -> tuple[BalanceTotal, ...]:
+        """Return the totals to show for a balance question.
+
+        Every balance question gets the same list: all accounts, then each
+        category, each named for what it covers. The wording is not used to
+        pick one, because a picked figure reads as the answer, and a wrong
+        pick shows a wider or different one than was asked (ADR-009).
+
+        Args:
+            question (str): The question as asked.
+
+        Returns:
+            tuple[BalanceTotal, ...]: Totals to show, overall first; empty
+            when the question is not about balances or there are none.
+        """
+        overall = self.overall_total()
+        if overall is None or not _BALANCE_WORDS.search(question):
+            return ()
+        by_category = {t.category: t for t in self.totals if t.category is not None}
+        return (
+            overall,
+            *(
+                replace(
+                    by_category[category],
+                    label=self._category_label(category, label),
+                )
+                for category, label in _CATEGORY_LABELS.items()
+                if category in by_category
+            ),
+        )
+
+    def _category_label(self, category: str, label: str) -> str:
+        left_out = any(
+            a.category == category and a.currency != USD for a in self.accounts
+        )
+        return f"{label} in US dollars" if left_out else label
+
     def accounts_named_in(self, *texts: str) -> tuple[AccountBalance, ...]:
         """Return the accounts whose full name appears in any of the texts.
 
         Matching ignores case and punctuation and needs the whole name as a
         run of words. When both "Brokerage" and "Brokerage Two" exist, a text
         that says "Brokerage Two" matches only the longer name; a text that
-        says "Brokerage" alone still matches the shorter one.
+        says "Brokerage" alone still matches the shorter one. Every account
+        with a matched name is returned, because two owners can each have a
+        "Checking" account and showing one would give the other's figure.
 
         Args:
             *texts (str): Question and answer text to look in.
@@ -117,22 +174,13 @@ class BalanceTable:
         Returns:
             tuple[AccountBalance, ...]: Matching accounts, in table order.
         """
-        haystacks: list[str] = [_words(text) for text in texts]
-        keyed = [(_words(a.name).strip(), a) for a in self.accounts]
-        matched: set[int] = set()
-        # Longest names first; a matched name is blanked out so a shorter
-        # name inside it does not match too.
-        for words, account in sorted(keyed, key=lambda pair: -len(pair[0])):
-            needle = f" {words} "
-            if not words or not any(needle in hay for hay in haystacks):
-                continue
-            matched.add(id(account))
-            haystacks = [hay.replace(needle, " | ") for hay in haystacks]
-        found = [a for a in self.accounts if id(a) in matched]
-        return tuple(found)
+        keys = [word_run(account.name).strip() for account in self.accounts]
+        found = names_in(keys, *texts)
+        pairs = zip(self.accounts, keys, strict=True)
+        return tuple(account for account, key in pairs if key in found)
 
 
-def _words(text: str) -> str:
+def word_run(text: str) -> str:
     """Return the text as lowercase words joined by single spaces, padded.
 
     Args:
@@ -141,8 +189,34 @@ def _words(text: str) -> str:
     Returns:
         str: For example ``" harbor brokerage "``.
     """
-    found: list[str] = _WORD.findall(text.lower())
+    # "John's IRA" is the account called "John IRA".
+    found: list[str] = _WORD.findall(_POSSESSIVE.sub("", text.lower()))
     return f" {' '.join(found)} "
+
+
+def names_in(names: Iterable[str], *texts: str) -> set[str]:
+    """Return the names that appear in any text as a whole run of words.
+
+    Longer names are tried first and blanked out once found, so a shorter
+    name inside a longer one does not count on the strength of it.
+
+    Args:
+        names (Iterable[str]): Names already in ``word_run`` form, unpadded.
+        *texts (str): Text to look in.
+
+    Returns:
+        set[str]: The names found.
+    """
+    haystacks: list[str] = [word_run(text) for text in texts]
+    found: set[str] = set()
+    # dict.fromkeys keeps table order for names of equal length.
+    for name in sorted(dict.fromkeys(names), key=len, reverse=True):
+        needle = f" {name} "
+        if not name or not any(needle in hay for hay in haystacks):
+            continue
+        found.add(name)
+        haystacks = [hay.replace(needle, " | ") for hay in haystacks]
+    return found
 
 
 def _account(row: aiosqlite.Row) -> AccountBalance:
@@ -196,6 +270,7 @@ async def _daily_totals(conn: aiosqlite.Connection) -> tuple[BalanceTotal, ...]:
             label=f"Category {r['category']}",
             amount=from_cents(int(r["cents"])),
             as_of=str(r["oldest"]),
+            category=str(r["category"]),
         )
         for r in rows
     ]
@@ -219,6 +294,7 @@ def _totals_from_accounts(
             label=f"Category {name}",
             amount=sum((a.amount for a in usd if a.category == name), Decimal(0)),
             as_of=min(a.as_of for a in usd if a.category == name),
+            category=name,
         )
         for name in categories
     ]

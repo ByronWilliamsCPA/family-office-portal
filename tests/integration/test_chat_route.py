@@ -46,6 +46,7 @@ from tests.unit.chat_fakes import (
     FakeClock,
     FakeModel,
     FakeSearcher,
+    connect_search,
     doc_result,
     random_key,
     seed_balances,
@@ -109,6 +110,7 @@ def chat_env(
     """
     del portal_env
     path = write_instructions(tmp_path)
+    connect_search(monkeypatch)
     monkeypatch.setenv("LLM_BASE_URL", "http://chat.test")
     monkeypatch.setenv("LLM_API_KEY", random_key())
     monkeypatch.setenv("CHAT_INSTRUCTIONS_PATH", str(path))
@@ -197,7 +199,8 @@ async def test_admin_sees_the_chat_panel_on_home(client: AsyncClient) -> None:
         response = await ac.get("/")
     assert 'id="chat-heading"' in response.text
     assert 'hx-post="/chat/ask"' in response.text
-    assert 'action="/chat/ask"' in response.text
+    # Without JavaScript the reply opens at the panel, not at the top of Home.
+    assert 'action="/chat/ask#chat-heading"' in response.text
 
 
 @pytest.mark.usefixtures("chat_env")
@@ -247,6 +250,76 @@ async def test_panel_says_not_connected_when_a_setting_is_missing(
     assert 'hx-post="/chat/ask"' not in response.text
 
 
+@pytest.mark.usefixtures("chat_env")
+async def test_reopening_the_answer_address_goes_home(client: AsyncClient) -> None:
+    """A bookmarked or reopened answer tab lands on Home, not on an error."""
+    async with client as ac:
+        response = await ac.get("/chat/ask")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+
+
+@pytest.mark.usefixtures("chat_env")
+async def test_the_answer_address_is_hidden_from_roles_without_chat(
+    client: AsyncClient, viewer_headers: dict[str, str]
+) -> None:
+    """Reading the address says no more than posting to it does."""
+    async with client as ac:
+        response = await ac.get("/chat/ask", headers=viewer_headers)
+    assert response.status_code == 404
+
+
+async def test_panel_says_not_connected_when_document_search_is_off(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, chat_env: Path
+) -> None:
+    """A form whose every question must fail is not offered."""
+    del chat_env
+    monkeypatch.delenv("QDRANT_URL")
+    async with client as ac:
+        response = await ac.get("/")
+    assert "Not connected yet. Answers to questions will appear" in response.text
+    assert 'hx-post="/chat/ask"' not in response.text
+    assert 'href="#chat-heading"' not in response.text
+
+
+@pytest.mark.usefixtures("chat_env", "model")
+async def test_search_switched_off_after_the_page_loaded_is_not_counted(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, limiter: ChatLimiter
+) -> None:
+    """The question did no work, so it costs none of the person's quota."""
+    monkeypatch.setattr(chat_route, "build_search_service", lambda: None)
+    async with client as ac:
+        for _ in range(10):
+            response = await ac.post(
+                "/chat/ask", data={"question": QUESTION}, headers=HX
+            )
+            assert response.status_code == 200
+            assert MSG_SEARCH_OFF in response.text
+    assert limiter.in_flight_count == 0
+
+
+@pytest.mark.usefixtures("chat_env", "model")
+async def test_a_plain_post_still_gets_the_reply_once_search_is_off(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, tmp_db_path: Path
+) -> None:
+    """Without JavaScript the reply is a whole page, and it must be on it."""
+    seed_balances(tmp_db_path)
+    monkeypatch.delenv("EMBED_BASE_URL")
+    monkeypatch.delenv("QDRANT_URL")
+    question = "What is the balance of Main Checking?"
+    async with client as ac:
+        response = await ac.post("/chat/ask", data={"question": question})
+    text = response.text
+    assert response.status_code == 200
+    assert "Not connected yet. Answers to questions will appear" in text
+    assert f"You asked: {question}" in text
+    assert MSG_SEARCH_OFF in text
+    assert "Main Checking: $2,500.00, as of October 1, 2026" in text
+    assert 'href="/finances"' in text
+    # Still no form, since another question would be refused too.
+    assert 'action="/chat/ask' not in text
+
+
 async def test_panel_says_not_connected_when_instructions_unreadable(
     client: AsyncClient, chat_env: Path
 ) -> None:
@@ -290,15 +363,16 @@ async def test_viewer_post_is_404_by_default(
 
 @pytest.mark.usefixtures("chat_env")
 async def test_htmx_answer_has_text_citations_and_label(
-    client: AsyncClient, model: FakeModel, searcher: FakeSearcher
+    client: AsyncClient, model: FakeModel, searcher: FakeSearcher, tmp_db_path: Path
 ) -> None:
     """The fragment shows the answer, citation links and the advice label."""
+    seed_documents(tmp_db_path)
     model.answer = "Distributions are quarterly (Operating Agreement, pages 4 to 5)."
     text = await _ask(client)
     assert "<html" not in text
     assert "Distributions are quarterly" in text
     assert 'href="/documents/doc-1/preview#page=4"' in text
-    assert "Operating Agreement, pages 4 to 5" in text
+    assert "Made-up document doc-1 (January 2, 2026), pages 4 to 5</a>" in text
     assert "Tax law reference 4.4, &#34;Gifts&#34;" in text
     assert "Educational, not legal or tax advice." in text
     request = searcher.requests[0]
@@ -396,15 +470,18 @@ async def test_system_prompt_has_instructions_balances_and_sources(
         "| Harbor Brokerage | Investments | Maple Holdings LLC | $1,234,567.89"
         in system
     )
-    assert "<<<PASSAGE 1: Operating Agreement, pages 4 to 5>>>" in system
+    assert (
+        "<<<PASSAGE 1: Operating Agreement (January 2, 2026), pages 4 to 5>>>" in system
+    )
     assert messages[1] == {"role": "user", "content": QUESTION}
 
 
 @pytest.mark.usefixtures("chat_env", "searcher")
 async def test_model_links_images_and_html_are_not_rendered(
-    client: AsyncClient, model: FakeModel
+    client: AsyncClient, model: FakeModel, tmp_db_path: Path
 ) -> None:
     """A markdown image, external links and HTML from the model stay inert."""
+    seed_documents(tmp_db_path)
     model.answer = (
         "Look ![pixel](https://evil.example/track.png) and "
         "[click here](https://evil.example/phish) or https://evil.example/raw "
@@ -447,8 +524,12 @@ async def test_seeded_document_cannot_change_the_rendered_balance(
     model.answer = "The Harbor Brokerage balance is $9,999,999.00."
     text = await _ask(client, "What is the balance of Harbor Brokerage?")
     assert "Balances from the portal's records" in text
-    assert "Harbor Brokerage: $1,234,567.89, as of September 30, 2026" in text
-    assert "All US dollar accounts: $1,237,067.89, as of September 30, 2026" in text
+    assert (
+        "Harbor Brokerage (Maple Holdings LLC): $1,234,567.89, as of "
+        "September 30, 2026" in text
+    )
+    # The total beside it comes from the table too.
+    assert "All US dollar accounts: $1,237,067.89" in text
     system = model.bodies()[0]["messages"][0]["content"]
     assert system.count("## BALANCE TABLE") == 1
 
@@ -936,6 +1017,144 @@ async def test_a_complete_answer_has_no_cut_note(
     assert MSG_CUT_SHORT not in text
 
 
+@pytest.mark.usefixtures("chat_env")
+async def test_admin_source_links_only_lead_to_documents_the_portal_holds(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    model: FakeModel,
+    tmp_db_path: Path,
+) -> None:
+    """A link to a document the portal does not hold would open "not found"."""
+    seed_documents(tmp_db_path, confidential=("doc-secret",))
+    hits = FakeSearcher(
+        results=(
+            doc_result("One.", document_id="doc-secret", title="Payload title"),
+            doc_result("Two.", document_id="doc-gone", title="Removed Deed"),
+        )
+    )
+    monkeypatch.setattr(chat_route, "build_search_service", lambda: hits)
+    text = await _ask(client)
+    assert 'href="/documents/doc-secret/preview#page=3"' in text
+    assert "/documents/doc-gone" not in text
+    # The uncached passage still went to the model and is still listed.
+    assert "Removed Deed (January 2, 2026), page 3" in text
+    assert "Two." in _system_prompt(model)
+
+
+@pytest.mark.parametrize("role", ["admin", "viewer"])
+@pytest.mark.usefixtures("chat_env")
+async def test_sources_are_named_and_dated_as_the_documents_page_has_them(  # noqa: PLR0913  # fixtures plus the role
+    client: AsyncClient,
+    viewer_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    model: FakeModel,
+    *,
+    tmp_db_path: Path,
+    role: str,
+) -> None:
+    """The cached name and date win; the payload fills in when there is none."""
+    monkeypatch.setenv("CHAT_ENABLED_FOR", "all")
+    seed_documents(tmp_db_path)
+    with closing(sqlite3.connect(tmp_db_path)) as conn:
+        conn.execute(
+            "UPDATE documents SET document_date = '2024-03-01' WHERE id = 'doc-1'"
+        )
+        conn.commit()
+    hits = FakeSearcher(
+        results=(
+            doc_result("One.", document_id="doc-1", title=""),
+            doc_result("Two.", document_id="doc-2", title="Payload title"),
+        )
+    )
+    monkeypatch.setattr(chat_route, "build_search_service", lambda: hits)
+    text = await _ask(client, headers={} if role == "admin" else viewer_headers)
+    first = "Made-up document doc-1 (March 1, 2024), page 3"
+    second = "Made-up document doc-2 (January 2, 2026), page 3"
+    system = _system_prompt(model)
+    for label in (first, second):
+        assert f"{label}</a>" in text
+        assert f": {label}>>>" in system
+    assert "Untitled document" not in text
+    assert "Payload title" not in text
+
+
+@pytest.mark.usefixtures("chat_env")
+async def test_passages_hidden_because_the_portal_lacks_them_are_counted(
+    client: AsyncClient,
+    viewer_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    model: FakeModel,
+    tmp_db_path: Path,
+) -> None:
+    """A mismatch between index and portal ids must leave a trace to diagnose."""
+    del model
+    monkeypatch.setenv("CHAT_ENABLED_FOR", "all")
+    seed_documents(tmp_db_path, confidential=("doc-secret",))
+    hits = FakeSearcher(
+        results=(
+            doc_result("One.", document_id="doc-gone", title="Gone Deed"),
+            doc_result("Two.", document_id="doc-gone", title="Gone Deed"),
+            doc_result("Three.", document_id=None),
+            doc_result("Four.", document_id="doc-secret"),
+            doc_result("Five.", document_id="doc-1"),
+        )
+    )
+    monkeypatch.setattr(chat_route, "build_search_service", lambda: hits)
+    with capture_logs() as logs:
+        await _ask(client, headers=viewer_headers)
+    hidden = [e for e in logs if e["event"] == "chat_passages_hidden"]
+    # Confidential passages are meant to be hidden and are not counted.
+    assert hidden == [
+        {"event": "chat_passages_hidden", "log_level": "warning", "count": 3}
+    ]
+    dumped = json.dumps(logs, default=str)
+    assert "doc-gone" not in dumped
+    assert "Gone Deed" not in dumped
+
+
+@pytest.mark.usefixtures("chat_env", "model")
+async def test_no_hidden_passage_warning_when_nothing_is_missing(
+    client: AsyncClient,
+    viewer_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_db_path: Path,
+) -> None:
+    """Hiding a confidential passage from a Viewer is normal and not logged."""
+    monkeypatch.setenv("CHAT_ENABLED_FOR", "all")
+    seed_documents(tmp_db_path, confidential=("doc-secret",))
+    hits = FakeSearcher(results=(doc_result("One.", document_id="doc-secret"),))
+    monkeypatch.setattr(chat_route, "build_search_service", lambda: hits)
+    with capture_logs() as logs:
+        await _ask(client, headers=viewer_headers)
+    assert [e for e in logs if e["event"] == "chat_passages_hidden"] == []
+
+
+@pytest.mark.usefixtures("chat_env", "searcher")
+async def test_sources_are_split_into_named_and_only_checked(
+    client: AsyncClient, model: FakeModel
+) -> None:
+    """The page does not present a passage the answer never named as its source."""
+    model.answer = "Paid quarterly (Operating Agreement, pages 4 to 5)."
+    text = await _ask(client)
+    named, _, checked = text.partition("Other documents that were checked")
+    assert "Sources named in the answer" in named
+    assert "Operating Agreement (January 2, 2026), pages 4 to 5" in named
+    assert "Tax law reference 4.4" not in named
+    assert "Tax law reference 4.4" in checked
+
+
+@pytest.mark.usefixtures("chat_env", "searcher")
+async def test_an_answer_that_names_no_source_claims_none(
+    client: AsyncClient, model: FakeModel
+) -> None:
+    """Every passage is then only something that was checked."""
+    model.answer = "The portal does not say."
+    text = await _ask(client)
+    assert "Documents that were checked" in text
+    assert "Sources named in the answer" not in text
+    assert "Other documents" not in text
+
+
 # --------------------------------------------------------------------------- #
 # Balances shown with an answer
 # --------------------------------------------------------------------------- #
@@ -957,15 +1176,121 @@ async def test_balances_are_scoped_to_the_question(
     assert "Balances from the portal's records" not in unrelated
     assert "Harbor Brokerage" not in unrelated
     assert "Main Checking: $2,500.00" in named
-    assert "Harbor Brokerage:" not in named
+    assert "Harbor Brokerage" not in named
     assert "All US dollar accounts:" not in named
     assert "All US dollar accounts: $1,237,067.89" in totals
-    assert "Harbor Brokerage:" not in totals
+    assert "Harbor Brokerage" not in totals
     for body in model.bodies():
         system = body["messages"][0]["content"]
         assert "Harbor Brokerage" in system
         assert "Main Checking" in system
         assert "acct-" not in system
+
+
+@pytest.mark.usefixtures("chat_env", "searcher")
+async def test_two_accounts_with_one_name_are_both_shown_with_their_owner(
+    client: AsyncClient, model: FakeModel, tmp_db_path: Path
+) -> None:
+    """The box must not show one owner's figure for another's account."""
+    del model
+    seed_balances(tmp_db_path)
+    with closing(sqlite3.connect(tmp_db_path)) as conn:
+        conn.execute(
+            "INSERT INTO entities (id, name, fetched_at) VALUES "
+            "('ent-2', 'Oak Family Trust', '2026-10-01T00:00:00+00:00')"
+        )
+        conn.executemany(
+            "INSERT INTO account_balances (account_id, account_name, entity_id, "
+            "category, source, value_cents, as_of, fetched_at, currency) VALUES "
+            "(?, 'Checking', ?, 'Cash', 'manual', ?, '2026-10-01', "
+            "'2026-10-01T00:00:00+00:00', 'USD')",
+            [("acct-3", "ent-1", 100000), ("acct-4", "ent-2", 25000000)],
+        )
+        conn.commit()
+    text = await _ask(client, "How much is in the Oak Family Trust Checking account?")
+    assert "Checking (Maple Holdings LLC): $1,000.00" in text
+    assert "Checking (Oak Family Trust): $250,000.00" in text
+
+
+@pytest.mark.usefixtures("chat_env", "searcher")
+async def test_a_cash_question_shows_the_cash_total_under_its_own_name(
+    client: AsyncClient, model: FakeModel, tmp_db_path: Path
+) -> None:
+    """The box must not answer "how much cash" with every account added up only."""
+    del model
+    seed_balances(tmp_db_path)
+    text = await _ask(client, "How much cash do we have?")
+    assert "All cash accounts: $2,500.00, as of October 1, 2026" in text
+    assert "All US dollar accounts: $1,237,067.89" in text
+
+
+@pytest.mark.parametrize(
+    ("broken", "message"),
+    [
+        ("model", MSG_MODEL_DOWN),
+        ("search", MSG_SEARCH_DOWN),
+        ("search-off", MSG_SEARCH_OFF),
+    ],
+)
+@pytest.mark.usefixtures("chat_env")
+async def test_a_balance_question_still_gets_figures_when_a_service_is_down(  # noqa: PLR0913  # fixtures plus two parameters
+    client: AsyncClient,
+    model: FakeModel,
+    searcher: FakeSearcher,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    tmp_db_path: Path,
+    broken: str,
+    message: str,
+) -> None:
+    """The portal holds the figures itself, so a failed service hides nothing."""
+    seed_balances(tmp_db_path)
+    if broken == "model":
+        model.status = 503
+    elif broken == "search":
+        searcher.fail = True
+    else:
+        monkeypatch.setattr(chat_route, "build_search_service", lambda: None)
+    async with client as ac:
+        response = await ac.post(
+            "/chat/ask",
+            data={"question": "What is the balance of Main Checking?"},
+            headers=HX,
+        )
+    text = response.text
+    assert message in text
+    assert "Balances from the portal's records" in text
+    assert "Main Checking: $2,500.00, as of October 1, 2026" in text
+    # No answer came, so nothing may point "above" or clear the question box.
+    assert "not from the answer above" not in text
+    assert "hx-trigger" not in response.headers
+    assert 'href="/finances"' in text
+    assert 'href="/documents"' in text
+
+
+@pytest.mark.usefixtures("chat_env", "searcher")
+async def test_a_failed_question_about_something_else_shows_no_figures(
+    client: AsyncClient, model: FakeModel, tmp_db_path: Path
+) -> None:
+    """Figures follow the question's own words, even when the service is down."""
+    seed_balances(tmp_db_path)
+    model.status = 503
+    text = await _ask(client)
+    assert MSG_MODEL_DOWN in text
+    assert "Balances from the portal's records" not in text
+    assert 'href="/finances"' in text
+
+
+@pytest.mark.usefixtures("chat_env", "searcher", "model")
+async def test_a_refused_question_shows_no_figures_or_pointer(
+    client: AsyncClient, tmp_db_path: Path
+) -> None:
+    """A question that is too long is the person's to fix, not an outage."""
+    seed_balances(tmp_db_path)
+    text = await _ask(client, "What is the total balance? " + "x" * 1000)
+    assert MSG_TOO_LONG in text
+    assert "Balances from the portal's records" not in text
+    assert 'href="/finances"' not in text
 
 
 # --------------------------------------------------------------------------- #
@@ -1643,3 +1968,27 @@ async def test_the_panel_lets_a_429_sentence_show_and_keeps_the_question(
         page = (await ac.get("/")).text
     assert "htmx:before-swap" in page or "hx-on::before-swap" in page
     assert "429" in page
+
+
+@pytest.mark.usefixtures("chat_env", "searcher", "model")
+async def test_the_box_says_what_the_overall_total_leaves_out(
+    client: AsyncClient, tmp_db_path: Path
+) -> None:
+    """The same note as under the figure on Home and Finances."""
+    seed_balances(tmp_db_path)
+    text = await _ask(client, "How much are we worth?")
+    assert "All US dollar accounts:" in text
+    assert "The home, vehicles, and loans are not included yet." in text
+
+
+@pytest.mark.usefixtures("chat_env", "searcher", "model")
+async def test_totals_say_they_cover_all_owners(
+    client: AsyncClient, tmp_db_path: Path
+) -> None:
+    """A figure under a question about one owner is never taken for theirs."""
+    seed_balances(tmp_db_path)
+    text = await _ask(client, "How much does Maple Holdings have?")
+    said = text.index("These totals are for all owners together.")
+    assert said < text.index("All US dollar accounts:")
+    assert "shows each owner&#39;s total" in text
+    assert 'href="/finances"' in text

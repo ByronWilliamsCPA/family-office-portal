@@ -150,7 +150,7 @@ def test_back_to_an_answer_without_javascript_keeps_no_copy(
         page.goto(f"{portal.base_url}/")
         page.get_by_label("Your question").fill("Made up question?")
         page.get_by_role("button", name="Ask").click()
-        expect(page).to_have_url(f"{portal.base_url}/chat/ask")
+        expect(page).to_have_url(f"{portal.base_url}/chat/ask#chat-heading")
         page.goto(f"{portal.base_url}/finances")
 
         with pytest.raises(Error, match="ERR_CACHE_MISS"):

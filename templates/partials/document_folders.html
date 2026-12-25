@@ -16,7 +16,10 @@
 <input type="hidden" name="view" value="{{ view }}" form="document-search-form">
 {% if folders %}
   {% if view == "category" %}
-  <nav aria-label="Jump to a folder" class="mb-6 flex flex-wrap items-center gap-x-6">
+  {# A jump adds a history entry htmx does not know. Marking the entry it leaves
+     lets htmx reload it on Back after a search has rewritten the next one. #}
+  <nav aria-label="Jump to a folder" class="mb-6 flex flex-wrap items-center gap-x-6"
+       hx-on:click="if (!history.state) history.replaceState({htmx: true}, '')">
     <span class="text-slate-600" aria-hidden="true">Jump to:</span>
     {% for folder in folders %}
     <a class="inline-block py-2 text-blue-800 underline" href="#folder-{{ loop.index }}">{{ folder.title }} ({{ folder.documents | length }})</a>

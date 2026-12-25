@@ -411,12 +411,19 @@ def portal(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PortalServer]:
         "BACKEND_XERO_CRYPTO_URL": "http://xero-crypto.invalid",
         "BACKEND_XERO_CRYPTO_API_KEY": secrets.token_urlsafe(16),
         # Show the question panel to everyone so its form is checked too; the
-        # model address is unreachable and no test submits the form.
+        # model address is unreachable.
         "LLM_BASE_URL": "http://llm.invalid",
         "LLM_API_KEY": secrets.token_urlsafe(16),
         "LLM_MODEL": "test-model",
         "CHAT_INSTRUCTIONS_PATH": str(instructions),
         "CHAT_ENABLED_FOR": "all",
+        # Without document search the panel offers no form. These addresses
+        # are unreachable too, so a submitted question fails at search.
+        "EMBED_BASE_URL": "http://embed.invalid",
+        "EMBED_API_KEY": secrets.token_urlsafe(16),
+        "EMBEDDING_MODEL": "test-embed",
+        "QDRANT_URL": "http://qdrant.invalid",
+        "QDRANT_API_KEY": secrets.token_urlsafe(16),
     }
     base_url = f"http://127.0.0.1:{port}"
     proc = subprocess.Popen(

@@ -254,6 +254,46 @@
               }
             }
           ],
+          "name": "Send a reopened answer page back to Home",
+          "request": {
+            "description": "Redirect to Home: an answer is shown once and never stored.\n\nWithout JavaScript the answer page has this address, so a reopened or\nbookmarked tab asks for it again.\n\nAuthentication: Admin, or Viewer when ``CHAT_ENABLED_FOR`` is ``all``.\n\nArgs:\n    request (Request): Current request.\n\nReturns:\n    Response: A 303 to the Home page.\n\nRaises:\n    HTTPException: 404 when chat is not enabled for the caller's role.",
+            "header": [
+              {
+                "key": "X-authentik-jwt",
+                "type": "text",
+                "value": "{{authentikJwt}}"
+              }
+            ],
+            "method": "GET",
+            "url": {
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "chat",
+                "ask"
+              ],
+              "raw": "{{baseUrl}}/chat/ask"
+            }
+          },
+          "response": []
+        },
+        {
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const authed = Boolean(pm.variables.get('authentikJwt'));",
+                  "pm.test('status is in the expected range', function () {",
+                  "    const expected = authed ? [200] : [403];",
+                  "    pm.expect(expected).to.include(pm.response.code);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
           "name": "Ask a question (HTMX partial, or the Home page without HTMX)",
           "request": {
             "description": "Answer one question with citations and balances from the table.\n\nAuthentication: Admin, or Viewer when ``CHAT_ENABLED_FOR`` is ``all``.\n\nArgs:\n    request (Request): Current request; the form carries ``question`` and\n        an optional ``image``.\n\nReturns:\n    Response: The answer fragment for HTMX, else the Home page.\n\nRaises:\n    HTTPException: 404 when chat is not enabled for the caller's role,\n        403 for a cross-site post, 413 when the body is over\n        ``MAX_BODY_BYTES``. A question turned away by the per-user limit\n        is returned as a 429 response, not raised.",

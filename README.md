@@ -146,11 +146,11 @@ request is open: a document search and the chat model. Design and limits are in
 | `CHAT_RATE_LIMIT_PER_MINUTE` | `6` | Most questions one person may ask in any 60 seconds; a whole number above zero, and not above the per-hour value |
 | `CHAT_RATE_LIMIT_PER_HOUR` | `60` | Most questions one person may ask in any hour; a whole number above zero |
 
-The panel is connected only when the URL and key form a valid connection and the
-instructions file is readable. A URL without a key, or an unusable URL, stops
-startup, and the error names the variable. Answering also needs document search
-(below); without it the panel says search is not connected yet. A person who is not
-in the chosen audience sees no panel.
+The panel is connected only when the URL and key form a valid connection, the
+instructions file is readable and document search (below) is configured; otherwise
+it says it is not connected yet. A URL without a key, or an unusable URL, stops
+startup, and the error names the variable. A person who is not in the chosen
+audience sees no panel.
 
 Each person is limited to the two quotas above and to one question at a time, so
 one user cannot hold both model slots. A question over a limit is refused with HTTP

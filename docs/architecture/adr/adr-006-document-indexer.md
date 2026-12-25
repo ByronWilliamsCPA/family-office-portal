@@ -6,6 +6,7 @@
 > see "Relation to earlier decisions") and the out-of-scope list in the
 > [project vision](../../planning/project-vision.md)
 > **Amended**: 2026-10-06 (tax-law collection; see "Amendment 2026-10-06" below)
+> and 2026-12-25 (the file name is the document id; see the last amendment)
 
 ## TL;DR
 
@@ -324,3 +325,12 @@ Open assumptions: #ASSUME runs never overlap and nothing else writes the
 `tax-law` collection, because the stale sweep deletes every stored point whose
 subtopic is not in the file. #VERIFY the schedule starts one run at a time
 and no other job or person writes to the collection.
+
+## Amendment 2026-12-25: the chunk-set file name is the document id
+
+The portal shows a family passage to a Viewer, and links a source for anyone,
+only when the passage's document id is one the portal cache holds. That rests on
+one assumption. #ASSUME the chunk-set file name `<document_id>.json` is the
+llc-manager document id; a mismatch hides every family passage from Viewers and
+removes the source links for Admins. #VERIFY with the document pipeline, and by
+asking a question about one known document as a Viewer.

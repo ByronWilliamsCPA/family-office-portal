@@ -8,7 +8,9 @@ counts and timings only.
 
 Failures become one plain sentence for the user; no stack trace or service
 detail reaches the page. Logs name the failure by category, HTTP status and
-exception class only, never a body, URL or key.
+exception class only, never a body, URL or key. The balance table is read
+before search and the model are tried, so when either is down a balance
+question still gets its figures (matched from the question's own words).
 
 #ASSUME: timing: a warm search (about 2 s) plus the model call fits the
 30-second target with two users at once. The model-call timeout
@@ -18,6 +20,13 @@ about 50 s in the worst case). #VERIFY by reading ``elapsed_ms`` from
 ``chat_finished`` logs during the test session against the live services,
 and check any reverse-proxy read timeout against search time plus the model
 timeout; fakes cannot prove latency.
+
+#ASSUME: data integrity: the ``document_id`` in the search index (the
+chunk-set file name the document pipeline writes) is the id the document
+service gives the portal. If the two differ, every Viewer question loses all
+family documents and an Admin's sources lose their links. #VERIFY with the
+document pipeline, and ask one question as a Viewer against live services;
+``chat_passages_hidden`` in the log counts the passages dropped for this.
 
 #CRITICAL: security: a Viewer must never see passage text from a document
 the portal hides from Viewers. Two barriers apply: the ``is_confidential``
@@ -31,13 +40,13 @@ tests/integration/test_chat_route.py::test_viewer_never_sees_a_passage_the_cache
 
 from __future__ import annotations
 
-import re
 import sqlite3
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 import anyio
+import anyio.lowlevel
 import anyio.to_thread
 import structlog
 from pydantic import ValidationError
@@ -54,11 +63,15 @@ from app.chat.instructions import (
 from app.chat.prompt import assemble_system_prompt
 from app.chat.render import answer_paragraphs, citations
 from app.chat.settings import ChatConfigError, ChatSettings, load_chat_settings
+from app.entity_status import clean_date
 from app.retrieval.search import DocumentCitation, SearchError, SearchRequest
+from app.retrieval.settings import document_search_connected
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    import aiosqlite
 
     from app.chat.balances import AccountBalance, BalanceTable, BalanceTotal
     from app.chat.client import ChatClient, ModelAnswer
@@ -72,9 +85,6 @@ logger = structlog.get_logger(__name__)
 MAX_QUESTION_CHARS = 1000
 CHAT_COLLECTIONS = ("family-docs", "tax-law")
 SEARCH_TOP_K = 8
-_BALANCE_WORDS = re.compile(
-    r"\b(balances?|totals?|worth|how much|value|cash)\b", re.IGNORECASE
-)
 
 MSG_EMPTY = "Please type a question."
 MSG_TOO_LONG = f"Please keep your question under {MAX_QUESTION_CHARS} characters."
@@ -96,21 +106,28 @@ class ChatOutcome:
     Attributes:
         question (str): The question as asked.
         paragraphs (tuple[str, ...]): Answer text, plain.
-        citations (tuple[Citation, ...]): Sources searched for the answer.
+        citations (tuple[Citation, ...]): Sources searched for the answer,
+            each marked when the answer names it.
         balances (tuple[AccountBalance, ...]): Account figures from the table.
-        total (BalanceTotal | None): The overall total, when relevant.
+        totals (tuple[BalanceTotal, ...]): Totals shown for a balance question.
         notice (str | None): A plain note shown with the answer, for example
             that it was cut short.
         error (str | None): A plain error sentence instead of an answer.
+        service_down (bool): True when search or the model failed, so the
+            page points at the sections that still work.
+        unstarted (bool): True when nothing was searched or asked, so the
+            question should not count against the person's quota.
     """
 
     question: str
     paragraphs: tuple[str, ...] = ()
     citations: tuple[Citation, ...] = ()
     balances: tuple[AccountBalance, ...] = ()
-    total: BalanceTotal | None = None
+    totals: tuple[BalanceTotal, ...] = ()
     notice: str | None = None
     error: str | None = None
+    service_down: bool = False
+    unstarted: bool = False
 
 
 @dataclass
@@ -160,16 +177,19 @@ async def chat_panel_state(*, is_admin: bool) -> dict[str, bool]:
 
     Returns:
         dict[str, bool]: ``visible`` (the feature flag allows this role) and
-        ``connected`` (the model is configured and the instructions file is
-        readable).
+        ``connected`` (the model and document search are configured and the
+        instructions file is readable). Without search every question is
+        refused, so the panel offers no form.
     """
     settings = _load_settings_or_none()
     if settings is None or not settings.allows(is_admin=is_admin):
         return {"visible": False, "connected": False}
-    connected = chat_connection(
-        settings
-    ) is not None and await anyio.to_thread.run_sync(
-        instructions_readable, settings.instructions_file()
+    connected = (
+        chat_connection(settings) is not None
+        and document_search_connected()
+        and await anyio.to_thread.run_sync(
+            instructions_readable, settings.instructions_file()
+        )
     )
     return {"visible": True, "connected": connected}
 
@@ -216,13 +236,19 @@ def _close_quietly(searcher: SearchService) -> None:
 async def visible_results(
     results: tuple[SearchResult, ...], *, is_admin: bool
 ) -> tuple[SearchResult, ...]:
-    """Keep only the results the caller may open in the portal.
+    """Check each family-document result against the portal's own documents.
 
     Tax-law passages are not tied to a document and always stay. A family
     document passage stays for an Admin, and for a Viewer only when the
     document is in the portal's cache and is not confidential, which is the
     rule the document preview route applies. A passage with no document id is
     dropped for a Viewer, because there is nothing to check it against.
+
+    A kept passage takes the document's cached name and date, so it is called
+    what the Documents page calls it, with the search payload filling any gap.
+    When the portal does not hold the document (an Admin only), the passage
+    loses its document id, so no link is built to a page that would answer
+    "not found".
 
     Args:
         results (tuple[SearchResult, ...]): Search results, best first.
@@ -231,23 +257,42 @@ async def visible_results(
     Returns:
         tuple[SearchResult, ...]: The results to use, in the same order.
     """
-    if is_admin:
-        return results
-    allowed: dict[str, bool] = {}
+    rows: dict[str, aiosqlite.Row | None] = {}
     kept: list[SearchResult] = []
+    unknown = 0
     for result in results:
         citation = result.citation
         if not isinstance(citation, DocumentCitation):
             kept.append(result)
             continue
         document_id = citation.document_id
-        if not document_id:
+        row = None
+        if document_id:
+            if document_id not in rows:
+                rows[document_id] = await cache.get_document(
+                    document_id, include_confidential=is_admin
+                )
+            row = rows[document_id]
+        if row is not None:
+            citation = replace(
+                citation,
+                title=row["name"] or citation.title,
+                document_date=clean_date(row["document_date"])
+                or citation.document_date,
+            )
+        elif is_admin:
+            citation = replace(citation, document_id=None)
+        else:
+            # Hidden as confidential is expected; absent from the portal is
+            # not, and is the only sign that the two sets of ids disagree.
+            if not document_id or not await cache.get_document(
+                document_id, include_confidential=True
+            ):
+                unknown += 1
             continue
-        if document_id not in allowed:
-            row = await cache.get_document(document_id, include_confidential=False)
-            allowed[document_id] = row is not None
-        if allowed[document_id]:
-            kept.append(result)
+        kept.append(replace(result, citation=citation))
+    if unknown:
+        logger.warning("chat_passages_hidden", count=unknown)
     return tuple(kept)
 
 
@@ -377,9 +422,33 @@ class _Inputs:
     table: BalanceTable
 
 
+def _unanswered(
+    text: str, message: str, table: BalanceTable, *, unstarted: bool = False
+) -> ChatOutcome:
+    """Say what failed and show what the portal can without that service.
+
+    Args:
+        text (str): The question as asked.
+        message (str): The plain error sentence.
+        table (BalanceTable): Balances from the portal's tables.
+        unstarted (bool): True when no service was called.
+
+    Returns:
+        ChatOutcome: The error, with the figures the question asks for.
+    """
+    return ChatOutcome(
+        question=text,
+        error=message,
+        balances=table.accounts_named_in(text),
+        totals=table.totals_for(text),
+        service_down=True,
+        unstarted=unstarted,
+    )
+
+
 async def _find_passages(
     question: ChatQuestion, deps: ChatDeps, text: str, timings: _Timings
-) -> tuple[SearchResult, ...] | ChatOutcome:
+) -> tuple[SearchResult, ...] | str:
     mark = time.perf_counter()
     found = await _search(
         deps.searcher_factory,
@@ -388,7 +457,7 @@ async def _find_passages(
     )
     timings.search_ms = timings.since(mark)
     if isinstance(found, str):
-        return ChatOutcome(question=text, error=found)
+        return found
     if found.missing_collections:
         # Names only: a collection that is not indexed yet looks like "no
         # passages found" to the user, so the log is where it shows.
@@ -405,9 +474,6 @@ async def _gather(
     if isinstance(prepared, ChatOutcome):
         return prepared
     instructions, image = prepared
-    results = await _find_passages(question, deps, text, timings)
-    if isinstance(results, ChatOutcome):
-        return results
     try:
         table = await read_balance_table()
     except sqlite3.Error as exc:
@@ -415,6 +481,10 @@ async def _gather(
         # no balances exist.
         logger.warning("chat_balances_unavailable", error_type=type(exc).__name__)
         return ChatOutcome(question=text, error=MSG_BALANCES_DOWN)
+    results = await _find_passages(question, deps, text, timings)
+    if isinstance(results, str):
+        # Search switched off since the page loaded did no work at all.
+        return _unanswered(text, results, table, unstarted=results == MSG_SEARCH_OFF)
     return _Inputs(instructions, image, results, table)
 
 
@@ -425,7 +495,13 @@ async def _answer(
     problem = check_question(text)
     if problem is not None:
         return ChatOutcome(question=text, error=problem)
-    gathered = await _gather(question, deps, text, timings)
+    # A caller that cancels (the person left the page) is obeyed from the model
+    # call on. The steps before it are short, and cutting one off could leave
+    # a database connection half closed. The first value is never returned:
+    # this scope is not cancelled itself.
+    gathered: _Inputs | ChatOutcome = ChatOutcome(question=text, error=MSG_UNEXPECTED)
+    with anyio.CancelScope(shield=True):
+        gathered = await _gather(question, deps, text, timings)
     if isinstance(gathered, ChatOutcome):
         return gathered
     prompt = assemble_system_prompt(
@@ -433,6 +509,8 @@ async def _answer(
     )
     mark = time.perf_counter()
     try:
+        # Nothing is sent to the model for a question already abandoned.
+        await anyio.lowlevel.checkpoint_if_cancelled()
         answer = await deps.client.ask(
             system_prompt=prompt, question=text, image=gathered.image
         )
@@ -443,7 +521,7 @@ async def _answer(
             status_code=exc.status_code,
             error_type=exc.error_type,
         )
-        return ChatOutcome(question=text, error=_model_message(exc))
+        return _unanswered(text, _model_message(exc), gathered.table)
     finally:
         timings.model_ms = timings.since(mark)
     return _outcome(text, answer, gathered.table, gathered.results)
@@ -455,12 +533,12 @@ def _outcome(
     table: BalanceTable,
     results: tuple[SearchResult, ...],
 ) -> ChatOutcome:
-    wants_total = bool(_BALANCE_WORDS.search(text))
+    paragraphs = answer_paragraphs(answer.text)
     return ChatOutcome(
         question=text,
-        paragraphs=answer_paragraphs(answer.text),
-        citations=citations(results),
+        paragraphs=paragraphs,
+        citations=citations(results, "\n".join(paragraphs)),
         balances=table.accounts_named_in(text, answer.text),
-        total=table.overall_total() if wants_total else None,
+        totals=table.totals_for(text),
         notice=MSG_CUT_SHORT if answer.truncated else None,
     )

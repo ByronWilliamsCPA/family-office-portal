@@ -29,6 +29,8 @@ from app.retrieval.search import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
 SYNTHETIC_INSTRUCTIONS = (
     "# Test instructions\n\nAnswer from the two sections below. Cite every passage.\n"
 )
@@ -73,6 +75,21 @@ def write_instructions(directory: Path) -> Path:
     path = directory / "instructions.md"
     path.write_text(SYNTHETIC_INSTRUCTIONS, encoding="utf-8")
     return path
+
+
+def connect_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Set the retrieval variables, so document search counts as connected.
+
+    Nothing is called: tests replace the search service itself.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Pytest monkeypatch fixture.
+    """
+    monkeypatch.setenv("EMBED_BASE_URL", "http://embed.test")
+    monkeypatch.setenv("EMBED_API_KEY", random_key())
+    monkeypatch.setenv("EMBEDDING_MODEL", "test-embed")
+    monkeypatch.setenv("QDRANT_URL", "http://qdrant.test")
+    monkeypatch.setenv("QDRANT_API_KEY", random_key())
 
 
 def chat_answer(
@@ -162,6 +179,7 @@ def doc_result(
     title: str = "Operating Agreement",
     document_id: str | None = "doc-1",
     pages: tuple[int | None, int | None] = (3, 3),
+    document_date: str | None = "2026-01-02",
 ) -> SearchResult:
     """Build a family-document search result.
 
@@ -170,6 +188,7 @@ def doc_result(
         title (str): Document title.
         document_id (str | None): Document id, or None for a hit without one.
         pages (tuple[int | None, int | None]): First and last page.
+        document_date (str | None): Date as the search payload holds it.
 
     Returns:
         SearchResult: The result.
@@ -184,7 +203,7 @@ def doc_result(
             chunk_id=f"{document_id}-c1",
             title=title,
             entity_id="entity-secret-id",
-            document_date="2026-01-02",
+            document_date=document_date,
             page_start=page_start,
             page_end=page_end,
             section="Section 1",

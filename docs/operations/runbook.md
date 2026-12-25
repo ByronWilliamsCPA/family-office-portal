@@ -522,9 +522,11 @@ What counts:
 - A refused request is not recorded, so retrying while limited never lengthens the
   wait.
 - A question refused before any work is done (blank, too long, a bad picture, a body
-  over the size cap, chat not connected) is refunded and does not count.
+  over the size cap, chat or document search not connected) is refunded and does
+  not count.
 - Anything that reaches the search or the model counts, even if that call then fails.
-  A question cut off by a disconnect also stays counted.
+  Leaving the page during an answer cancels the model call, frees the slot and
+  logs `chat_abandoned` (elapsed time only); the question stays counted.
 - A question not finished after five minutes is treated as abandoned, so a hung
   upload cannot lock a person out.
 
@@ -554,6 +556,9 @@ unaffected:
 - Model too slow: "The answer took too long. Please try again in a minute."
 - Search down: "Document search is not responding right now. Please try later."
 - Not configured: "Questions are not connected yet. Please try again later."
+
+When search or the model fails, the reply also shows the balances the question
+asked for, from the portal's own records, and links to Finances and Documents.
 
 ## Secrets
 
@@ -632,6 +637,7 @@ Confirm one delivery succeeds afterwards.
 | 403 for one person | Not in either group | Their group membership in Authentik | Add them to the right group; a removed user can keep a role for up to 24 hours |
 | 404 on `/api/v1/balances` | `BALANCE_INTAKE_API_KEY` is unset or blank | Is the setting present in the container environment | Set it (32 or more printable ASCII characters) and restart. A 401 instead means the key is wrong |
 | Question panel says it is not connected | Model settings, instructions file or search missing | Container log: `chat_instructions_unavailable`, `document_search_misconfigured`; the sentence shown names which part | Complete the list under "The question panel and search" |
+| A Viewer's answers cite no family documents | Document ids in the search index do not match llc-manager's, or the documents refresh has not run | Log event `chat_passages_hidden` (a count only; it appears only for Viewer questions) | Compare the chunk-set file names with the ids from llc-manager, and run the live chat checks (roadmap C7, C8) once as a Viewer |
 | Panel not shown to a Viewer | `CHAT_ENABLED_FOR` is `admin` or `none` | The setting | Set `all` when you decide to open it; see "Per-user rate limits" |
 | A person is told to wait | The per-user limit or the one-question-at-a-time rule | Log event `chat_rate_limited`, which carries the reason (`in_flight`, `per_minute` or `per_hour`) and the retry seconds only; the response has a `Retry-After` header | Wait and ask again; if the limit is too tight for the household, raise `CHAT_RATE_LIMIT_PER_MINUTE` or `CHAT_RATE_LIMIT_PER_HOUR` and restart |
 | First page after a restart is slow or old | Every job runs at start-up, and backends are called with a timeout of `BACKEND_TIMEOUT_SECONDS` (default 10) | `/admin/refresh-status` after a minute; this cause is unconfirmed on the real deployment | Wait for the start-up refresh to finish; if it repeats, look for a restart loop |
@@ -651,3 +657,6 @@ These can be confirmed only on the real deployment:
   refuses a caller without a client certificate (ADR-005, 2026-11-04 amendment).
 - That the sidecar loop runs the indexer and tax-law commands at the configured time.
 - The narrowed `--forwarded-allow-ips` value working with the pinned proxy network.
+- That the reverse proxy closes its connection when the browser leaves: ask a
+  question, open another section before the answer, and look for `chat_abandoned`
+  in the log.

@@ -7,10 +7,19 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, get_args
+
+import pytest
 
 from app.balances import format_amount, from_cents
-from app.chat.balances import AccountBalance, BalanceTable, read_balance_table
+from app.chat.balances import (
+    OVERALL_LABEL,
+    AccountBalance,
+    BalanceTable,
+    BalanceTotal,
+    read_balance_table,
+)
+from app.models import BALANCE_CATEGORIES
 from tests.unit.chat_fakes import seed_balances
 
 if TYPE_CHECKING:
@@ -110,13 +119,19 @@ async def test_non_usd_only_has_no_totals(
     assert not table.is_empty()
 
 
-def _account(name: str) -> AccountBalance:
+def _account(
+    name: str,
+    *,
+    entity: str | None = None,
+    category: str = "Cash",
+    currency: str = "USD",
+) -> AccountBalance:
     return AccountBalance(
         name=name,
-        category="Cash",
-        entity=None,
+        category=category,
+        entity=entity,
         amount=Decimal(1),
-        currency="USD",
+        currency=currency,
         as_of="2026-10-01",
     )
 
@@ -132,3 +147,98 @@ def test_accounts_named_in_matches_whole_names() -> None:
     found = table.accounts_named_in("x", "The Brokerage, as of today.")
     assert [a.name for a in found] == ["Brokerage"]
     assert table.accounts_named_in("Mainly nothing") == ()
+
+
+def test_accounts_that_share_a_name_are_all_returned() -> None:
+    """A name two owners use lists both, or the figure shown could be wrong."""
+    table = BalanceTable(
+        accounts=(
+            _account("Checking", entity="Maple Holdings LLC"),
+            _account("checking", entity="Oak Family Trust"),
+            _account("Savings"),
+        ),
+        totals=(),
+    )
+    found = table.accounts_named_in("How much is in Checking?")
+    assert [a.entity for a in found] == ["Maple Holdings LLC", "Oak Family Trust"]
+
+
+_EVERY_TOTAL = [
+    "All US dollar accounts",
+    "All cash accounts",
+    "All investment accounts",
+    "All retirement accounts",
+    "All alternative investment accounts",
+    "All digital currency accounts",
+]
+
+
+def _every_category() -> BalanceTable:
+    categories = sorted(get_args(BALANCE_CATEGORIES))
+    accounts = (
+        _account("Checking", entity="Maple Holdings LLC"),
+        _account("John IRA", entity="John Example", category="Retirement"),
+    )
+    totals = (
+        BalanceTotal(OVERALL_LABEL, Decimal(5), "2026-10-01"),
+        *(
+            BalanceTotal(f"Category {name}", Decimal(1), "2026-10-01", name)
+            for name in categories
+        ),
+    )
+    return BalanceTable(accounts=accounts, totals=totals)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How much money do we have?",
+        "How much cash do we have?",
+        "What is our total if you leave out retirement?",
+        "How much does Maple Holdings have?",
+        "What is John's IRA worth?",
+        "I can't find my statement. What is our balance?",
+    ],
+)
+def test_every_balance_question_gets_every_total(question: str) -> None:
+    """No wording picks one figure, so none can pick the wrong one."""
+    found = _every_category().totals_for(question)
+    assert [t.label for t in found] == _EVERY_TOTAL
+
+
+def test_a_category_without_a_name_on_the_page_cannot_slip_in() -> None:
+    """Each intake category is listed; a new one must be given a label."""
+    listed = _every_category().totals_for("What is our total?")
+    assert {t.category for t in listed[1:]} == set(get_args(BALANCE_CATEGORIES))
+
+
+def test_a_question_about_something_else_gets_no_total() -> None:
+    """Only a balance word brings the figures up."""
+    table = _every_category()
+    assert table.totals_for("What does the operating agreement say?") == ()
+    assert table.totals_for("What does the trust say about retirement?") == ()
+
+
+def test_category_total_says_when_other_currencies_are_left_out() -> None:
+    """A category with a euro account says its total is in US dollars."""
+    table = BalanceTable(
+        accounts=(_account("Euro Savings", category="Cash", currency="EUR"),),
+        totals=(
+            BalanceTotal(OVERALL_LABEL, Decimal(1), "2026-10-01"),
+            BalanceTotal("Category Cash", Decimal(1), "2026-10-01", "Cash"),
+        ),
+    )
+    found = table.totals_for("How much cash do we have?")
+    assert [t.label for t in found] == [
+        OVERALL_LABEL,
+        "All cash accounts in US dollars",
+    ]
+
+
+@pytest.mark.parametrize("apostrophe", ["'", "\u2019"])
+def test_a_possessive_still_names_the_account(apostrophe: str) -> None:
+    """ "John's IRA" is the account called "John IRA"."""
+    found = _every_category().accounts_named_in(
+        f"How much is in John{apostrophe}s IRA?"
+    )
+    assert [a.name for a in found] == ["John IRA"]

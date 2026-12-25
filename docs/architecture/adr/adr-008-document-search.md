@@ -2,8 +2,8 @@
 
 > **Status**: Accepted
 > **Date**: 2026-10-05
-> **Amended**: 2026-12-25 (the Documents page searches inside documents; see
-> "Amendment 2026-12-25" below)
+> **Amended**: 2026-12-25 (the Documents page searches inside documents, and
+> each collection keeps a share of the results; see the two amendments below)
 > **Relates to**: [ADR-003](adr-003-backend-data-aggregation.md) (search is the
 > carve-out ADR-006 announced; see "Relation to earlier decisions"),
 > [ADR-006](adr-006-document-indexer.md)
@@ -91,7 +91,8 @@ results when more than `k` confidential points score higher.
 ### Ranking, timing and failures
 
 Each collection returns up to `top_k`; results are merged by cosine score and
-cut to `top_k`. A collection that does not exist yet is skipped with a
+cut to `top_k`, with a share kept for each collection (see "Amendment
+2026-12-25: each collection keeps a share of the results"). A collection that does not exist yet is skipped with a
 warning and listed in `SearchResponse.missing_collections`, so "nothing
 relevant" can be told apart from "not indexed yet". If every requested
 collection is missing, search raises `SearchError` instead of returning an
@@ -190,3 +191,30 @@ holds for an API: this route returns a portal page, not search data.
 - The limits and the deadline are fixed values in `app/document_search.py`,
   not settings. #VERIFY them against the live services during the test
   session.
+
+## Amendment 2026-12-25: each collection keeps a share of the results
+
+Merging by score alone let one collection take every place. A question about
+the family's own document on a tax topic could return eight tax-law subtopics
+and no family passage, and the answer would then read as if the family's
+document said nothing.
+
+The ranking rule is now:
+
+1. Each searched collection keeps its best `top_k // n` results, where `n` is
+   the number of collections searched (4 of 8 when both are).
+2. The remaining places go to the highest scores left, from either side.
+3. The results are returned best first, as before.
+
+A share a collection cannot fill goes to the others, so no place is left
+empty. With `top_k` below the number of collections there is no share and the
+ranking is by score alone. The request and response shape, `top_k` and the
+in-query confidentiality filter are unchanged; a Viewer's share is filled only
+by points the filter admits.
+
+This costs some score order: a weaker passage can displace a stronger one from
+the other collection. The share was checked against the test fakes only, so
+one assumption is open: #ASSUME an even split suits the deployed embedding
+model. #VERIFY by reading the sources of a few real questions against the live
+services and adjusting the share if either side is crowded with irrelevant
+passages.

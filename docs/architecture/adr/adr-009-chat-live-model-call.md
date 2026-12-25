@@ -2,6 +2,8 @@
 
 > **Status**: Accepted
 > **Date**: 2026-10-05
+> **Amended**: 2026-12-25 (what an answer shows, when the panel is offered, and
+> leaving the page; see "Amendment 2026-12-25" below)
 
 ## TL;DR
 
@@ -75,7 +77,8 @@ A panel on the Home page, not a sixth section. The form posts to
 `/chat/ask`. With HTMX the route returns one answer fragment that is added
 below earlier answers; without JavaScript it returns the Home page with the
 answer. Earlier answers live only in the page; nothing is stored. Roles the
-flag does not allow get 404 from the route and no panel.
+flag does not allow get 404 from the route and no panel. The amendment below
+adds what happens without JavaScript.
 
 > Amendment 2026-12-25: pages are sent with `Cache-Control: private, no-store`
 > (ADR-005), so earlier answers do not come back after leaving Home. With
@@ -146,10 +149,11 @@ The question is the user message.
 - The only links are the portal's own citations: a family document links to
   `/documents/<id>/preview#page=N`; a tax-law passage shows its reference
   number and title with no link.
-- Balances are rendered from the table, never from model text: any account
+- Balances are rendered from the table, never from model text: an account
   whose full name appears in the question or answer is shown with its figure
-  and as-of date, and the overall total is shown when the question contains a
-  balance-related keyword (a simple keyword match, not an intent check). The label says the figures come from the portal and may
+  and as-of date, and a question containing a balance-related keyword gets a
+  total (a simple keyword match, not an intent check; "Amendment 2026-12-25"
+  says which totals). The label says the figures come from the portal and may
   have changed.
 - Every answer carries "Educational, not legal or tax advice."
 
@@ -216,9 +220,11 @@ but on its own one user could hold both slots and starve the other.
   model. A refused request makes no search or model call and holds no slot.
 - **Release.** The in-flight slot is released in a `finally` block on success,
   a plain error, a timeout, a model error, a client disconnect and task
-  cancellation. A question cut off part-way by a disconnect or cancellation is
-  not refunded, because it may already have done work. A slot not released within five minutes is treated as
-  abandoned, so a hung upload cannot lock a person out.
+  cancellation. A disconnect during the answer cancels it ("Amendment
+  2026-12-25"). A question cut off part-way by a disconnect or cancellation is
+  not refunded, because it may already have done work. A slot not released
+  within five minutes is treated as abandoned, so a hung upload cannot lock a
+  person out.
 - **Response.** HTTP 429 with the sentence rendered like the panel's other
   refusals: a fragment for HTMX (the panel opts in to swapping a 429), the
   whole Home page for a normal post. The question text is not read, echoed or
@@ -279,3 +285,84 @@ Open assumptions:
 - ADR-007: live document file proxy (the earlier request-time exception)
 - ADR-005: authentication (the role that sets the flag and confidential access)
 - ADR-008: document search (the search function chat calls)
+
+## Amendment 2026-12-25: what an answer shows, and leaving the page
+
+A review of the panel found answers that were right by the rules above and
+still misleading to the two people who read them. These rules replace or add
+to the ones above.
+
+### Balances in the box
+
+- Accounts that share a name are all shown, each with its owner. Before, one
+  of them was shown and could be taken for the other.
+- A balance question gets every total: all US dollar accounts, then each
+  category (cash, investments, retirement, alternative investments, digital
+  currency), each named for what it covers. A line says they cover all owners
+  together and that Finances shows each owner's total. A category total that
+  leaves out other currencies says so.
+- The portal does not work out from the wording which total, or whose, was
+  meant. Rules that picked one figure were tried and reviewed twice; each time
+  ordinary wordings (an owner's name, "if you leave out retirement", an account
+  named after its owner) still got a wider or different figure than was asked,
+  shown as if it answered. A short labelled list can be misread too, but it
+  never claims to be the answer to the question.
+- An account named in the question or the answer is shown above the totals,
+  also when the question writes it as a possessive ("John's IRA").
+- When search or the model fails, or search has been switched off, the reply
+  still shows the figures the question asks for and points at Finances and
+  Documents. They come from the question text and the balance table only. A
+  balance table that cannot be read still shows no figures.
+
+### Sources
+
+- A document passage is named and dated as the Documents page has it (the
+  portal cache), so two versions can be told apart. The date is also in the
+  label the model sees.
+- A document the cache does not hold gets no link for an Admin and is dropped
+  for a Viewer. The number dropped for that reason (not for being
+  confidential) is logged as `chat_passages_hidden`, because it is the only
+  sign that the index and the cache disagree about document ids.
+- The list is split. "Sources named in the answer" holds the documents the
+  answer names by title and the tax-law passages it cites by reference number;
+  the rest are under "Other documents that were checked". When none is named
+  the one list is "Documents that were checked". This is a text match: a
+  source the answer only paraphrases is listed as checked.
+- A title that a tax-law entry also has ("Power of Attorney") names the family
+  document only when it comes with a page or a date.
+- A tax-law number counts only after "reference" or "tax law", or inside
+  brackets (not for a bare whole number), because family documents number
+  their sections the same way.
+
+### The text of an answer
+
+Heading marks, paired `**` and `__`, backticks, code fence lines and table
+rule rows are removed. A line counts as a fence line only when it holds the
+fence and at most a language word. Nothing is rendered; the answer is still
+plain text.
+
+### When the panel is offered
+
+The panel also shows "not connected" when document search is not configured,
+since every question would be refused. A question posted after search was
+switched off is refunded, and its reply is shown with or without JavaScript.
+
+### Leaving the page
+
+While a question is being answered the route watches for the browser going
+away. When it does, the model call is cancelled and both the person's slot and
+the model slot are released. The steps before the model call (the database
+reads and the search) are not interrupted; they end at their own timeouts and
+the model is then not asked. The question stays counted. The only log line is
+`chat_abandoned`, with the elapsed time.
+
+This depends on one assumption: #ASSUME the reverse proxy closes its
+connection to the portal when the browser goes away. #VERIFY in the
+deployment by asking, opening another section before the answer arrives, and
+finding `chat_abandoned` in the log.
+
+### Without JavaScript
+
+The form's plain address ends in `#chat-heading`, so the reply opens at the
+answer. `GET /chat/ask` (a reopened tab) redirects to Home, and answers 404
+for a role the flag does not allow, like the post.

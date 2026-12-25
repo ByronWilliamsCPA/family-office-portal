@@ -18,7 +18,11 @@ How a search runs:
    point with no ``is_confidential`` field, or any value but ``false``, never
    matches, so unlabeled data fails closed. ``tax-law`` holds public law
    summaries with no entity or confidentiality, so it is not filtered.
-4. Results from all collections are merged by score and cut to ``top_k``.
+4. Results are merged to at most ``top_k``, best first. Each collection
+   searched first keeps its best ``top_k // collections`` results (4 of 8 for
+   two), and the remaining places go to the highest scores left. Without that
+   share, many tax-law subtopics on one theme would push out the family
+   document that answers the question.
    Text is returned as plain data with a citation: document, chunk, title and
    pages for family documents; subtopic ``id`` and ``title`` for tax law.
 
@@ -361,6 +365,32 @@ def _to_result(collection: str, point: models.ScoredPoint) -> SearchResult:
     )
 
 
+def _merge(ranked: list[list[SearchResult]], top_k: int) -> list[SearchResult]:
+    """Keep each collection's share, fill the rest by score, best first.
+
+    Args:
+        ranked (list[list[SearchResult]]): One list per collection searched,
+            each already best first.
+        top_k (int): Most results to return.
+
+    Returns:
+        list[SearchResult]: At most ``top_k`` results, best first.
+    """
+
+    def score(result: SearchResult) -> float:
+        return result.score
+
+    share = top_k // len(ranked)
+    kept = [result for results in ranked for result in results[:share]]
+    rest = sorted(
+        (result for results in ranked for result in results[share:]),
+        key=score,
+        reverse=True,
+    )
+    kept.extend(rest[: top_k - len(kept)])
+    return sorted(kept, key=score, reverse=True)
+
+
 def _drop_confidential(points: list[models.ScoredPoint]) -> list[models.ScoredPoint]:
     """Keep only points whose payload says ``is_confidential`` is false.
 
@@ -476,7 +506,7 @@ class SearchService:
         self, request: SearchRequest
     ) -> tuple[list[SearchResult], tuple[str, ...]]:
         vector = self._embedder.embed_query(request.query)
-        results: list[SearchResult] = []
+        ranked: list[list[SearchResult]] = []
         missing: list[str] = []
         wanted = tuple(dict.fromkeys(request.collections))
         for collection in wanted:
@@ -503,12 +533,11 @@ class SearchService:
             ).points
             if is_family and request.include_confidential is not True:
                 points = _drop_confidential(points)
-            results.extend(_to_result(collection, point) for point in points)
+            ranked.append([_to_result(collection, point) for point in points])
         if len(missing) == len(wanted):
             msg = "no requested collection has been indexed"
             raise SearchError(msg)
-        results.sort(key=lambda result: result.score, reverse=True)
-        return results[: request.top_k], tuple(missing)
+        return _merge(ranked, request.top_k), tuple(missing)
 
     @staticmethod
     def _log_finished(request: SearchRequest, count: int, elapsed: float) -> None:
