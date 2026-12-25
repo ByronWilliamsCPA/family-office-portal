@@ -258,7 +258,8 @@ when no top-level `agent` is sent.
 | `current` | Current | green |
 | `due_soon` | Due within 60 days | yellow |
 | `overdue` | Overdue | red |
-| `unknown` | No date on file | grey |
+| `unknown` | No upcoming date | grey |
+| `inactive` entity, nothing overdue or due soon | Inactive | grey |
 | any other word | Not available | grey |
 | no `compliance` object | no label | none |
 
@@ -267,6 +268,13 @@ dropped or shown as "Not available", never an error. The window is llc-manager's
 the portal never moves a date from one band to another except one case: a cached `current` or
 `due_soon` whose date is before today in `DISPLAY_TIMEZONE` is shown as Overdue, because the
 cache has aged past the date.
+
+Individuals and households are left out of the Entities list and Home's "Coming up"; they
+still appear as owners, in documents by entity and on their own page. "Coming up" lists
+entities with a date, plus overdue or due-soon ones without one (overdue first), at most
+five with a count of the rest. A closed entity with nothing owed is not listed there.
+Home says "Nothing is due soon." only when entity data is fresh and every open entity, and
+every person or household with a date or flag, reports `current`.
 
 Assumption (`#ASSUME`, external resources): the field names, words and window above match llc-manager #120.
 Check (`#VERIFY`): re-read #120's `schemas/compliance.py` and `services/compliance.py` when it merges.
