@@ -22,12 +22,16 @@ from __future__ import annotations
 
 import sqlite3
 import threading
-from datetime import datetime, timezone, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
 from decimal import Decimal, InvalidOperation
+from enum import Enum
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import structlog
+from apscheduler.events import (  # pyright: ignore[reportMissingTypeStubs]  # APScheduler 3 ships no stubs
+    EVENT_JOB_EXECUTED,
+)
 from apscheduler.schedulers.background import (  # pyright: ignore[reportMissingTypeStubs]  # APScheduler 3 ships no stubs
     BackgroundScheduler,
 )
@@ -52,6 +56,9 @@ from app.entity_status import clean_date, parse_compliance
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from apscheduler.events import (  # pyright: ignore[reportMissingTypeStubs]  # APScheduler 3 ships no stubs
+        JobExecutionEvent,
+    )
     from apscheduler.triggers.base import (  # pyright: ignore[reportMissingTypeStubs]  # APScheduler 3 ships no stubs
         BaseTrigger,
     )
@@ -100,6 +107,7 @@ RATE_LIMIT_MAX_WAIT_SECONDS = 60
 RATE_LIMIT_DEFAULT_WAIT_SECONDS = 30
 _RATE_LIMIT_MIN_WAIT_SECONDS = 1
 _HTTP_TOO_MANY_REQUESTS = 429
+_HTTP_SERVER_ERRORS = 500
 # Longest digit run that can be at or below the cap; anything longer is
 # clamped to the cap without calling ``int``.
 _MAX_WAIT_DIGITS = len(str(RATE_LIMIT_MAX_WAIT_SECONDS))
@@ -109,12 +117,21 @@ _MAX_WAIT_DIGITS = len(str(RATE_LIMIT_MAX_WAIT_SECONDS))
 # trigger is not interrupted (see the #EDGE note above).
 _SHUTDOWN = threading.Event()
 
-# Seconds a job may start late and still run. The daily snapshot gets a long
-# grace so a run delayed by a busy or briefly paused process is coalesced into
-# one late run instead of being dropped; every other job keeps the library
-# default of one second.
-DEFAULT_MISFIRE_GRACE_SECONDS = 1
-JOB_MISFIRE_GRACE_SECONDS: dict[str, int] = {"snapshot_balances_daily": 3600}
+# Seconds a job may start late and still run. A busy or briefly paused host
+# (a backup, a suspend, a slow start after a reboot) must not cost a whole
+# interval, so late runs are kept and merged into one (``coalesce``).
+MISFIRE_GRACE_SECONDS = 3600
+
+# Waits before the extra runs a refresh gets when its backend could not answer
+# (connection error, timeout or 5xx), for example just after a host restart.
+# Counted per job since its last success, so a long outage costs two extra
+# calls and then runs on the normal interval. A run that already waited out a
+# rate limit gets none, so the two kinds of waiting never stack.
+# #ASSUME: timing: both waits end well inside the shortest job interval.
+# #VERIFY: tests/unit/test_refresh_retries.py checks this.
+EARLY_RETRY_DELAYS_SECONDS: tuple[int, ...] = (300, 900)
+# Retry jobs are one-off jobs with their own ids, ``<job>:retry<n>``.
+_RETRY_ID_MARK = ":retry"
 
 # Refresh cadences in hours. Each is shorter than the staleness threshold in
 # ``app.cache.STALENESS_HOURS`` so one missed run does not mark data stale.
@@ -214,6 +231,14 @@ class RefreshInterruptedError(Exception):
     """A refresh was stopped by app shutdown while it waited on a rate limit."""
 
 
+class RefreshOutcome(Enum):
+    """What one refresh run did, as far as the scheduler needs to know."""
+
+    SUCCEEDED = "succeeded"
+    BACKEND_UNAVAILABLE = "backend_unavailable"  # worth an early retry
+    NOT_REFRESHED = "not_refreshed"  # skipped, or failed in another way
+
+
 def request_shutdown() -> None:
     """Tell sleeping refresh retries to stop; called before the scheduler stops."""
     _SHUTDOWN.set()
@@ -296,6 +321,7 @@ class _RetryBudget:
 
     def __init__(self, retries: int = RATE_LIMIT_MAX_RETRIES) -> None:
         self.remaining = retries
+        self.waited = False
 
 
 def _get_json(
@@ -326,6 +352,7 @@ def _get_json(
         if response.status_code != _HTTP_TOO_MANY_REQUESTS or budget.remaining <= 0:
             break
         budget.remaining -= 1
+        budget.waited = True
         wait = retry_after_seconds(response.headers.get("Retry-After"))
         logger.warning(
             "backend_rate_limited",
@@ -360,7 +387,9 @@ def failure_message(exc: Exception) -> str:
     return f"{name}: {exc}"
 
 
-def _get_items(client: httpx.Client, url: str) -> list[dict[str, Any]]:
+def _get_items(
+    client: httpx.Client, url: str, budget: _RetryBudget | None = None
+) -> list[dict[str, Any]]:
     """Fetch a list endpoint that returns a bare list or ``{items, total}`` pages.
 
     A rate-limited page is retried (see ``_get_json``) with one retry budget
@@ -371,6 +400,8 @@ def _get_items(client: httpx.Client, url: str) -> list[dict[str, Any]]:
     Args:
         client (httpx.Client): Open client.
         url (str): Endpoint URL.
+        budget (_RetryBudget | None): Rate-limit retries for this refresh; a
+            fresh budget when omitted.
 
     Returns:
         list[dict[str, Any]]: All items across pages.
@@ -381,7 +412,7 @@ def _get_items(client: httpx.Client, url: str) -> list[dict[str, Any]]:
             fails and the previous cached rows are kept, rather than
             replacing them with a partial set.
     """
-    budget = _RetryBudget()
+    budget = _RetryBudget() if budget is None else budget
     params: dict[str, Any] = {"page": 1, "size": _PAGE_SIZE}
     payload: object = _get_json(client, url, params, budget)
     if isinstance(payload, list):
@@ -413,9 +444,9 @@ def _run_refresh(
     service: str,
     *,
     backend: str,
-    fetch: Callable[[httpx.Client, str], Any],
+    fetch: Callable[[httpx.Client, str, _RetryBudget], Any],
     write: Callable[[sqlite3.Connection, Any, str], int],
-) -> None:
+) -> RefreshOutcome:
     """Fetch, replace cached rows, and log the outcome for one dataset.
 
     A backend whose URL is unset is not connected: the job logs one line and
@@ -425,9 +456,14 @@ def _run_refresh(
     Args:
         service (str): Service identifier recorded in ``refresh_log``.
         backend (str): Backend settings key, for example ``llc_manager``.
-        fetch (Callable[[httpx.Client, str], Any]): Pulls the payload.
+        fetch (Callable[[httpx.Client, str, _RetryBudget], Any]): Pulls the
+            payload, spending the given rate-limit retries.
         write (Callable[[sqlite3.Connection, Any, str], int]): Writes rows
             inside an open transaction and returns the row count.
+
+    Returns:
+        RefreshOutcome: Whether rows were stored and, if not, whether an early
+        retry is worthwhile.
     """
     try:
         connection = load_settings().backend_connection(backend)
@@ -436,35 +472,50 @@ def _run_refresh(
             "refresh_skipped_backend_misconfigured", service=service, detail=str(exc)
         )
         _record(service, "error", message=str(exc))
-        return
+        return RefreshOutcome.NOT_REFRESHED
     if connection is None:
         logger.info("refresh_skipped_not_connected", service=service, backend=backend)
-        return
+        return RefreshOutcome.NOT_REFRESHED
     lock = _service_lock(service)
     if not lock.acquire(blocking=False):
         logger.info("refresh_skipped_already_running", service=service)
-        return
+        return RefreshOutcome.NOT_REFRESHED
     try:
-        _refresh_once(service, connection=connection, fetch=fetch, write=write)
+        return _refresh_once(service, connection=connection, fetch=fetch, write=write)
     finally:
         lock.release()
+
+
+def _backend_unavailable(exc: Exception) -> bool:
+    """Report whether a failure is one that may clear within minutes.
+
+    Args:
+        exc (Exception): The error that stopped the fetch.
+
+    Returns:
+        bool: True for a transport error (including a timeout) or a 5xx answer.
+    """
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code >= _HTTP_SERVER_ERRORS
+    return isinstance(exc, httpx.TransportError)
 
 
 def _refresh_once(
     service: str,
     *,
     connection: BackendConnection,
-    fetch: Callable[[httpx.Client, str], Any],
+    fetch: Callable[[httpx.Client, str, _RetryBudget], Any],
     write: Callable[[sqlite3.Connection, Any, str], int],
-) -> None:
+) -> RefreshOutcome:
     settings = load_settings()
+    budget = _RetryBudget()
     headers = {"Accept": "application/json", "X-API-Key": connection.api_key}
     try:
         with httpx.Client(
             timeout=settings.backend_timeout_seconds,
             headers=headers,
         ) as client:
-            payload = fetch(client, connection.url.rstrip("/"))
+            payload = fetch(client, connection.url.rstrip("/"), budget)
     except (
         httpx.HTTPError,
         RefreshInterruptedError,
@@ -474,7 +525,9 @@ def _refresh_once(
     ) as exc:
         logger.warning("refresh_failed", service=service, error=type(exc).__name__)
         _record(service, "error", message=failure_message(exc))
-        return
+        if _backend_unavailable(exc) and not budget.waited:
+            return RefreshOutcome.BACKEND_UNAVAILABLE
+        return RefreshOutcome.NOT_REFRESHED
     fetched_at = _now()
     try:
         with _WRITE_LOCK:
@@ -489,9 +542,10 @@ def _refresh_once(
             "refresh_write_failed", service=service, error=type(exc).__name__
         )
         _record(service, "error", message=f"{type(exc).__name__}: {exc}")
-        return
+        return RefreshOutcome.NOT_REFRESHED
     logger.info("refresh_succeeded", service=service, rows=count)
     _record(service, "success", rows=count)
+    return RefreshOutcome.SUCCEEDED
 
 
 # --------------------------------------------------------------------------- #
@@ -527,12 +581,18 @@ def _write_entities(
     return len(items)
 
 
-def refresh_entities() -> None:
-    """Refresh the entities cache from llc-manager."""
-    _run_refresh(
+def refresh_entities() -> RefreshOutcome:
+    """Refresh the entities cache from llc-manager.
+
+    Returns:
+        RefreshOutcome: What the run did.
+    """
+    return _run_refresh(
         "llc-manager",
         backend="llc_manager",
-        fetch=lambda client, base: _get_items(client, f"{base}/api/v1/entities"),
+        fetch=lambda client, base, budget: _get_items(
+            client, f"{base}/api/v1/entities", budget
+        ),
         write=_write_entities,
     )
 
@@ -605,13 +665,17 @@ def _write_holdings(
     return len(holdings)
 
 
-def refresh_holdings() -> None:
-    """Refresh holdings and performance from pp-security-master."""
-    _run_refresh(
+def refresh_holdings() -> RefreshOutcome:
+    """Refresh holdings and performance from pp-security-master.
+
+    Returns:
+        RefreshOutcome: What the run did.
+    """
+    return _run_refresh(
         "pp-security-master",
         backend="pp_security",
-        fetch=lambda client, base: _get_json(
-            client, f"{base}/api/v1/portfolio/summary"
+        fetch=lambda client, base, budget: _get_json(
+            client, f"{base}/api/v1/portfolio/summary", budget=budget
         ),
         write=_write_holdings,
     )
@@ -641,12 +705,18 @@ def _write_positions(
     return len(items)
 
 
-def refresh_positions() -> None:
-    """Refresh crypto positions from xero-crypto."""
-    _run_refresh(
+def refresh_positions() -> RefreshOutcome:
+    """Refresh crypto positions from xero-crypto.
+
+    Returns:
+        RefreshOutcome: What the run did.
+    """
+    return _run_refresh(
         "xero_crypto",
         backend="xero_crypto",
-        fetch=lambda client, base: _get_items(client, f"{base}/api/v1/positions"),
+        fetch=lambda client, base, budget: _get_items(
+            client, f"{base}/api/v1/positions", budget
+        ),
         write=_write_positions,
     )
 
@@ -828,12 +898,18 @@ def _write_documents(
     return len(seen)
 
 
-def refresh_documents() -> None:
-    """Refresh document metadata from llc-manager."""
-    _run_refresh(
+def refresh_documents() -> RefreshOutcome:
+    """Refresh document metadata from llc-manager.
+
+    Returns:
+        RefreshOutcome: What the run did.
+    """
+    return _run_refresh(
         "llc-manager-documents",
         backend="llc_manager",
-        fetch=lambda client, base: _get_items(client, f"{base}/api/v1/documents"),
+        fetch=lambda client, base, budget: _get_items(
+            client, f"{base}/api/v1/documents", budget
+        ),
         write=_write_documents,
     )
 
@@ -940,7 +1016,7 @@ def snapshot_balances_daily() -> None:
 # #EDGE: timing: a connected backend is called at every startup (the job runs
 # once on start), so a restart loop makes repeated calls to the backend.
 # #VERIFY: confirm the backends tolerate one call per restart.
-JOBS: dict[str, Callable[[], None]] = {
+JOBS: dict[str, Callable[[], object]] = {
     "refresh_entities": refresh_entities,
     "refresh_holdings": refresh_holdings,
     "refresh_positions": refresh_positions,
@@ -949,7 +1025,7 @@ JOBS: dict[str, Callable[[], None]] = {
 }
 
 # Admin trigger names (``POST /admin/refresh/{service}``) mapped to jobs.
-TRIGGERS: dict[str, Callable[[], None]] = {
+TRIGGERS: dict[str, Callable[[], object]] = {
     "entities": refresh_entities,
     "holdings": refresh_holdings,
     "positions": refresh_positions,
@@ -975,6 +1051,57 @@ def _trigger(name: str, zone: tzinfo) -> BaseTrigger:
     return IntervalTrigger(hours=JOB_INTERVAL_HOURS[name], timezone=timezone.utc)
 
 
+def _early_retry_listener(
+    scheduler: BackgroundScheduler,
+) -> Callable[[JobExecutionEvent], None]:
+    """Build the listener that brings a job forward after an unavailable backend.
+
+    A one-off job is added rather than moving the interval job's next run: the
+    scheduler advances that time after handing the job to a worker, so a very
+    fast failure could have its change overwritten.
+
+    Args:
+        scheduler (BackgroundScheduler): Scheduler the retries are added to.
+
+    Returns:
+        Callable[[JobExecutionEvent], None]: Listener for finished jobs.
+    """
+    used: dict[str, int] = {}
+
+    def _after_run(event: JobExecutionEvent) -> None:
+        name = str(cast("object", event.job_id)).partition(_RETRY_ID_MARK)[0]
+        result = cast("object", event.retval)  # pyright: ignore[reportUnknownMemberType]
+        if result is RefreshOutcome.SUCCEEDED:
+            used.pop(name, None)
+            return
+        if result is not RefreshOutcome.BACKEND_UNAVAILABLE:
+            return
+        attempt = used.get(name, 0)
+        if shutdown_requested() or attempt >= len(EARLY_RETRY_DELAYS_SECONDS):
+            return
+        job = cast("Any", scheduler.get_job(name))  # pyright: ignore[reportUnknownMemberType]
+        if job is None:
+            return
+        used[name] = attempt + 1
+        delay = EARLY_RETRY_DELAYS_SECONDS[attempt]
+        scheduler.add_job(  # pyright: ignore[reportUnknownMemberType]
+            job.func,
+            "date",
+            run_date=datetime.now(timezone.utc) + timedelta(seconds=delay),
+            id=f"{name}{_RETRY_ID_MARK}{attempt + 1}",
+            replace_existing=True,
+            misfire_grace_time=MISFIRE_GRACE_SECONDS,
+        )
+        logger.info(
+            "refresh_retry_scheduled",
+            job=name,
+            attempt=attempt + 1,
+            delay_seconds=delay,
+        )
+
+    return _after_run
+
+
 def build_scheduler(settings: Settings | None = None) -> BackgroundScheduler:
     """Create a scheduler with every job, each run once at startup.
 
@@ -997,8 +1124,9 @@ def build_scheduler(settings: Settings | None = None) -> BackgroundScheduler:
             next_run_time=start,
             max_instances=1,
             coalesce=True,
-            misfire_grace_time=JOB_MISFIRE_GRACE_SECONDS.get(
-                name, DEFAULT_MISFIRE_GRACE_SECONDS
-            ),
+            misfire_grace_time=MISFIRE_GRACE_SECONDS,
         )
+    scheduler.add_listener(  # pyright: ignore[reportUnknownMemberType]
+        _early_retry_listener(scheduler), EVENT_JOB_EXECUTED
+    )
     return scheduler
