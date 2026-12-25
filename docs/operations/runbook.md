@@ -132,28 +132,39 @@ commands again from the chunk files and the knowledge-base file.
 
 ### Take a backup
 
-The database runs in WAL mode, so copying the `.db` file alone can miss recent
-writes that sit in the `-wal` file. Use SQLite's own online backup, which reads a
-consistent snapshot while the portal keeps running. This is a procedure for the
-operator to run from the host that holds the data volume; write the backup to a
-different disk or host afterwards.
+The portal image has a backup command. It copies the database while the portal
+keeps running, checks the copy, and only then deletes the oldest copies:
 
 ```bash
-sqlite3 "<data-dir>/<database-file>" ".backup '<backup-dir>/portal-$(date +%Y%m%d-%H%M).db'"
+docker exec <portal-container> python -m app.backup <backup-directory>
 ```
 
-`VACUUM INTO` also produces a consistent copy (it fails if the target file exists):
+`<backup-directory>` must already exist and be writable by the container user
+(UID 65532), so mount one from a different disk than the data volume. Each run
+writes `portal-YYYYMMDD-HHMMSS.db` (UTC), one self-contained file readable only
+by that user, and keeps the newest 30 (`--keep N` changes that). Other files in
+the directory are never touched. Keeping a second copy on another host, and
+running the command every day, are jobs for the infrastructure repository.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | A checked backup was written |
+| 1 | It could not be written or failed SQLite's integrity check (`backup_failed`), or it holds fewer days of balance history than the one before it (`backup_history_shrank`: the new copy is kept and nothing is deleted) |
+| 2 | Not set up: `SQLITE_PATH` or the directory does not exist, or `--keep` is below 1 (`backup_not_ready`) |
+
+Treat exit 1 as urgent. After `backup_history_shrank`, keep the older backups
+and find out why days are missing before running it again.
+
+Start-up also makes one copy of its own: before it upgrades the database schema
+it writes `<database-file>.before-v<number>` beside the database, and if that
+copy cannot be made the portal does not start and the database is unchanged.
+
+If the command cannot be used, SQLite's own online backup reads the same
+consistent snapshot. Copying the `.db` file alone can miss recent writes that sit
+in the `-wal` file.
 
 ```bash
-sqlite3 "<data-dir>/<database-file>" "VACUUM INTO '<backup-dir>/portal-copy.db'"
-```
-
-The runtime image is distroless and has no `sqlite3` command. If the host has none
-either, Python's built-in backup call works from inside the container (it writes to
-a path the container user can write, such as the data volume):
-
-```bash
-docker exec <portal-container> python -c "import sqlite3; s=sqlite3.connect('<database-path-in-container>'); d=sqlite3.connect('<backup-path-in-container>'); s.backup(d); d.close(); s.close()"
+sqlite3 "<data-dir>/<database-file>" ".backup '<backup-dir>/portal-manual.db'"
 ```
 
 ### How often
@@ -173,7 +184,7 @@ sqlite3 "<backup-file>" "PRAGMA user_version;"
 
 Expect `ok` from the first, a row count and date range that match what you expect
 (the count should only grow from backup to backup), and a `user_version` equal to
-the highest migration number in `app/db.py` (2 at the time of writing). Test a
+the highest migration number in `app/db.py`. Test a
 restore on a scratch copy now and then, so the first time you restore is not an
 emergency.
 
