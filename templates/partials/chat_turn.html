@@ -5,6 +5,9 @@
   {% if outcome.question %}<p class="font-semibold">You asked: {{ outcome.question }}</p>{% endif %}
   {% if outcome.error %}
   <p class="mt-2 text-amber-800" role="alert">{{ outcome.error }}</p>
+  {% if outcome.service_down %}
+  <p class="mt-2">You can still see balances on the <a class="text-blue-800 underline" href="/finances">Finances</a> page and open files on the <a class="text-blue-800 underline" href="/documents">Documents</a> page.</p>
+  {% endif %}
   {% else %}
   <div class="mt-2 space-y-3">
     {% for paragraph in outcome.paragraphs %}
@@ -15,6 +18,7 @@
   </div>
   {% if outcome.notice %}
   <p class="mt-2 text-amber-800">{{ outcome.notice }}</p>
+  {% endif %}
   {% endif %}
   {% if outcome.totals or outcome.balances %}
   <div class="mt-4 rounded-lg bg-stone-50 border border-stone-200 p-4">
@@ -27,9 +31,10 @@
       <li>{{ account.name }}{% if account.entity %} ({{ account.entity }}){% endif %}: {{ account.amount | amount(account.currency) }}, as of {{ account.as_of | friendly_date }}</li>
       {% endfor %}
     </ul>
-    <p class="mt-2 text-base text-slate-500">These figures come from the portal, not from the answer above. They may have changed since.</p>
+    <p class="mt-2 text-base text-slate-500">{% if outcome.error %}These figures come from the portal's own records. They may have changed since.{% else %}These figures come from the portal, not from the answer above. They may have changed since.{% endif %}</p>
   </div>
   {% endif %}
+  {% if not outcome.error %}
   {% if outcome.citations %}
   <h3 class="mt-4 font-semibold">Sources</h3>
   <ul class="mt-1 space-y-1">

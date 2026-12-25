@@ -8,7 +8,9 @@ counts and timings only.
 
 Failures become one plain sentence for the user; no stack trace or service
 detail reaches the page. Logs name the failure by category, HTTP status and
-exception class only, never a body, URL or key.
+exception class only, never a body, URL or key. The balance table is read
+before search and the model are tried, so when either is down a balance
+question still gets its figures (matched from the question's own words).
 
 #ASSUME: timing: a warm search (about 2 s) plus the model call fits the
 30-second target with two users at once. The model-call timeout
@@ -98,6 +100,8 @@ class ChatOutcome:
         notice (str | None): A plain note shown with the answer, for example
             that it was cut short.
         error (str | None): A plain error sentence instead of an answer.
+        service_down (bool): True when search or the model failed, so the
+            page points at the sections that still work.
     """
 
     question: str
@@ -107,6 +111,7 @@ class ChatOutcome:
     totals: tuple[BalanceTotal, ...] = ()
     notice: str | None = None
     error: str | None = None
+    service_down: bool = False
 
 
 @dataclass
@@ -373,9 +378,29 @@ class _Inputs:
     table: BalanceTable
 
 
+def _unanswered(text: str, message: str, table: BalanceTable) -> ChatOutcome:
+    """Say what failed and show what the portal can without that service.
+
+    Args:
+        text (str): The question as asked.
+        message (str): The plain error sentence.
+        table (BalanceTable): Balances from the portal's tables.
+
+    Returns:
+        ChatOutcome: The error, with the figures the question asks for.
+    """
+    return ChatOutcome(
+        question=text,
+        error=message,
+        balances=table.accounts_named_in(text),
+        totals=table.totals_for(text),
+        service_down=True,
+    )
+
+
 async def _find_passages(
     question: ChatQuestion, deps: ChatDeps, text: str, timings: _Timings
-) -> tuple[SearchResult, ...] | ChatOutcome:
+) -> tuple[SearchResult, ...] | str:
     mark = time.perf_counter()
     found = await _search(
         deps.searcher_factory,
@@ -384,7 +409,7 @@ async def _find_passages(
     )
     timings.search_ms = timings.since(mark)
     if isinstance(found, str):
-        return ChatOutcome(question=text, error=found)
+        return found
     if found.missing_collections:
         # Names only: a collection that is not indexed yet looks like "no
         # passages found" to the user, so the log is where it shows.
@@ -401,9 +426,6 @@ async def _gather(
     if isinstance(prepared, ChatOutcome):
         return prepared
     instructions, image = prepared
-    results = await _find_passages(question, deps, text, timings)
-    if isinstance(results, ChatOutcome):
-        return results
     try:
         table = await read_balance_table()
     except sqlite3.Error as exc:
@@ -411,6 +433,9 @@ async def _gather(
         # no balances exist.
         logger.warning("chat_balances_unavailable", error_type=type(exc).__name__)
         return ChatOutcome(question=text, error=MSG_BALANCES_DOWN)
+    results = await _find_passages(question, deps, text, timings)
+    if isinstance(results, str):
+        return _unanswered(text, results, table)
     return _Inputs(instructions, image, results, table)
 
 
@@ -439,7 +464,7 @@ async def _answer(
             status_code=exc.status_code,
             error_type=exc.error_type,
         )
-        return ChatOutcome(question=text, error=_model_message(exc))
+        return _unanswered(text, _model_message(exc), gathered.table)
     finally:
         timings.model_ms = timings.since(mark)
     return _outcome(text, answer, gathered.table, gathered.results)

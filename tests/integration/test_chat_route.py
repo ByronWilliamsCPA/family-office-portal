@@ -1009,6 +1009,74 @@ async def test_a_cash_question_shows_the_cash_total_not_all_accounts(
     assert "All US dollar accounts" not in text
 
 
+@pytest.mark.parametrize(
+    ("broken", "message"),
+    [
+        ("model", MSG_MODEL_DOWN),
+        ("search", MSG_SEARCH_DOWN),
+        ("search-off", MSG_SEARCH_OFF),
+    ],
+)
+@pytest.mark.usefixtures("chat_env")
+async def test_a_balance_question_still_gets_figures_when_a_service_is_down(  # noqa: PLR0913, PLR0917  # fixtures plus two parameters
+    client: AsyncClient,
+    model: FakeModel,
+    searcher: FakeSearcher,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_db_path: Path,
+    broken: str,
+    message: str,
+) -> None:
+    """The portal holds the figures itself, so a failed service hides nothing."""
+    seed_balances(tmp_db_path)
+    if broken == "model":
+        model.status = 503
+    elif broken == "search":
+        searcher.fail = True
+    else:
+        monkeypatch.setattr(chat_route, "build_search_service", lambda: None)
+    async with client as ac:
+        response = await ac.post(
+            "/chat/ask",
+            data={"question": "What is the balance of Main Checking?"},
+            headers=HX,
+        )
+    text = response.text
+    assert message in text
+    assert "Balances from the portal's records" in text
+    assert "Main Checking: $2,500.00, as of October 1, 2026" in text
+    # No answer came, so nothing may point "above" or clear the question box.
+    assert "not from the answer above" not in text
+    assert "hx-trigger" not in response.headers
+    assert 'href="/finances"' in text
+    assert 'href="/documents"' in text
+
+
+@pytest.mark.usefixtures("chat_env", "searcher")
+async def test_a_failed_question_about_something_else_shows_no_figures(
+    client: AsyncClient, model: FakeModel, tmp_db_path: Path
+) -> None:
+    """Figures follow the question's own words, even when the service is down."""
+    seed_balances(tmp_db_path)
+    model.status = 503
+    text = await _ask(client)
+    assert MSG_MODEL_DOWN in text
+    assert "Balances from the portal's records" not in text
+    assert 'href="/finances"' in text
+
+
+@pytest.mark.usefixtures("chat_env", "searcher", "model")
+async def test_a_refused_question_shows_no_figures_or_pointer(
+    client: AsyncClient, tmp_db_path: Path
+) -> None:
+    """A question that is too long is the person's to fix, not an outage."""
+    seed_balances(tmp_db_path)
+    text = await _ask(client, "What is the total balance? " + "x" * 1000)
+    assert MSG_TOO_LONG in text
+    assert "Balances from the portal's records" not in text
+    assert 'href="/finances"' not in text
+
+
 # --------------------------------------------------------------------------- #
 # Failures that are not the model's
 # --------------------------------------------------------------------------- #
