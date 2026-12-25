@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from app.chat.prompt import passage_label
@@ -15,6 +17,9 @@ from app.chat.render import (
     preview_url,
 )
 from tests.unit.chat_fakes import doc_result, tax_result
+
+if TYPE_CHECKING:
+    from app.retrieval.search import SearchResult
 
 
 def test_markdown_image_is_dropped() -> None:
@@ -126,3 +131,70 @@ def test_document_labels_carry_the_date_when_it_is_one(
     result = doc_result("x", title="Trust Agreement", document_date=stored)
     assert passage_label(result) == label
     assert citations([result])[0].label == label
+
+
+def _named(answer: str, *results: SearchResult) -> list[str]:
+    return [c.label for c in citations(results, answer) if c.named]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Paid quarterly (Operating Agreement, page 3).",
+        "The operating agreement says they are paid quarterly.",
+    ],
+)
+def test_only_the_sources_the_answer_names_are_marked(answer: str) -> None:
+    """A passage that was only searched is not presented as a source."""
+    results = (
+        doc_result("a", document_date=None),
+        doc_result("b", title="Insurance Policy", document_id="doc-2"),
+        tax_result("c"),
+    )
+    assert _named(answer, *results) == ["Operating Agreement, page 3"]
+    assert len(citations(results, answer)) == 3
+
+
+def test_a_longer_title_does_not_mark_the_shorter_one_inside_it() -> None:
+    """ "Family Trust Agreement" in an answer is not the "Trust Agreement"."""
+    results = (
+        doc_result("a", title="Trust Agreement", document_date=None),
+        doc_result("b", title="Family Trust Agreement.pdf", document_date=None),
+    )
+    assert _named("See the Family Trust Agreement.", *results) == [
+        "Family Trust Agreement.pdf, page 3"
+    ]
+
+
+def test_the_date_in_the_answer_picks_the_version() -> None:
+    """With two versions, the dated one the answer cites is the one named."""
+    old = doc_result("a", title="Trust Agreement", document_date="2009-05-01")
+    new = doc_result("b", title="Trust Agreement", document_date="2024-03-01")
+    assert _named(
+        "Blake is successor (Trust Agreement (March 1, 2024), page 3).", old, new
+    ) == ["Trust Agreement (March 1, 2024), page 3"]
+    # Without a date the answer could mean either, so both are listed.
+    assert len(_named("The Trust Agreement names Blake.", old, new)) == 2
+
+
+def test_a_one_word_title_needs_to_be_cited_to_count() -> None:
+    """A document called "Will" is not named by the word "will"."""
+    will = doc_result("a", title="Will", document_date=None)
+    assert _named("The trustee will pay quarterly.", will) == []
+    assert _named("See (Will, page 3).", will) == ["Will, page 3"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "count"),
+    [
+        ('See Tax law reference 4.4, "Gifts".', 1),
+        ("The exclusion applies (4.4).", 1),
+        ("The gift was $4.4 million, or 14.4 percent.", 0),
+        ("Gifts are discussed in general.", 0),
+    ],
+)
+def test_a_tax_law_source_is_named_by_its_reference_number(
+    answer: str, count: int
+) -> None:
+    """The number marks it; a figure that looks like the number does not."""
+    assert len(_named(answer, tax_result("c"))) == count

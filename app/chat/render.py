@@ -20,9 +20,10 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from app.chat.prompt import clean_label, kept_results, passage_label
+from app.chat.balances import names_in, word_run
+from app.chat.prompt import clean_label, document_date, kept_results, passage_label
 from app.document_files import document_url
-from app.retrieval.search import DocumentCitation
+from app.retrieval.search import DocumentCitation, TaxLawCitation
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -44,6 +45,11 @@ _REF_LINK_DEF = re.compile(
 _URL = re.compile(r"\b(?:https?|ftp|file|data|javascript):\S+", re.IGNORECASE)
 _WWW = re.compile(r"\bwww\.\S+", re.IGNORECASE)
 _BLANK_LINES = re.compile(r"\n\s*\n")
+# Left off titles and answers before comparing them: the portal's document
+# names often end in one, and an answer may or may not repeat it.
+_FILE_SUFFIX = re.compile(
+    r"\.(?:pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png|tiff?|heic)\b", re.IGNORECASE
+)
 LINK_REMOVED = "[link removed]"
 
 
@@ -54,10 +60,12 @@ class Citation:
     Attributes:
         label (str): Title and pages, or tax-law reference and title.
         href (str | None): Portal preview link for a document, else None.
+        named (bool): True when the answer names this source.
     """
 
     label: str
     href: str | None
+    named: bool = False
 
 
 def answer_paragraphs(answer: str) -> tuple[str, ...]:
@@ -95,31 +103,103 @@ def preview_url(citation: DocumentCitation) -> str | None:
     return document_url(citation.document_id, "preview", citation.page_start)
 
 
-def citations(results: Sequence[SearchResult]) -> tuple[Citation, ...]:
+def _title_forms(citation: DocumentCitation) -> tuple[str, tuple[str, ...], str]:
+    """Return the ways an answer could name a document, as word runs.
+
+    A one-word title such as "Will" is an ordinary word too, so it counts
+    only when it is cited with a page or its date.
+
+    Args:
+        citation (DocumentCitation): A family-document citation.
+
+    Returns:
+        tuple[str, tuple[str, ...], str]: The title, the forms that name it
+        without a date, and the title with its date (empty when undated).
+    """
+    title = word_run(_FILE_SUFFIX.sub("", clean_label(citation.title or ""))).strip()
+    if not title:
+        return "", (), ""
+    date = word_run(document_date(citation)).strip()
+    plain = (title,) if " " in title else (f"{title} page", f"{title} pages")
+    return title, plain, f"{title} {date}" if date else ""
+
+
+def _number_named(number: str, answer: str) -> bool:
+    if not number:
+        return False
+    # A bare whole number is too common to mean anything on its own.
+    lead = r"reference\s+" if number.isdigit() else ""
+    # Not part of a longer number or a money or percentage figure.
+    pattern = rf"{lead}(?<![\w$.,]){re.escape(number)}(?![\w%]|[.,]\d)"
+    return re.search(pattern, answer, re.IGNORECASE) is not None
+
+
+def _named_in(results: Sequence[SearchResult], answer: str) -> list[bool]:
+    """Say for each result whether the answer names its source.
+
+    A document is named by its title, a tax-law passage by its reference
+    number. When the answer gives a title with a date, only the versions with
+    a date it gave count for that title.
+
+    Args:
+        results (Sequence[SearchResult]): Search results, best first.
+        answer (str): The answer as the page shows it.
+
+    Returns:
+        list[bool]: One flag per result, in order.
+    """
+    forms = [
+        _title_forms(r.citation)
+        if isinstance(r.citation, DocumentCitation)
+        else ("", (), "")
+        for r in results
+    ]
+    needles = [needle for _, plain, dated in forms for needle in (*plain, dated)]
+    found = names_in(needles, _FILE_SUFFIX.sub("", answer))
+    dated_titles = {title for title, _, dated in forms if dated in found}
+    named: list[bool] = []
+    for result, (title, plain, dated) in zip(results, forms, strict=True):
+        citation = result.citation
+        if isinstance(citation, TaxLawCitation):
+            number = clean_label(citation.subtopic_id or "")
+            named.append(_number_named(number, answer))
+        elif title in dated_titles:
+            named.append(dated in found)
+        else:
+            named.append(any(needle in found for needle in plain))
+    return named
+
+
+def citations(
+    results: Sequence[SearchResult], answer: str = ""
+) -> tuple[Citation, ...]:
     """Build the source list shown under an answer, without duplicates.
 
     Only passages the model was shown are listed (the same ones the prompt
     keeps), so every source here had its text in the prompt. The list is the
-    passages searched for the answer, not a claim about which ones the
-    answer used.
+    passages searched for the answer; ``named`` marks the ones the answer
+    mentions, so the page does not present the rest as where it came from.
 
     Args:
         results (Sequence[SearchResult]): Search results, best first.
+        answer (str): The answer as the page shows it.
 
     Returns:
         tuple[Citation, ...]: One entry per distinct label and link.
     """
-    seen: set[tuple[str, str | None]] = set()
-    out: list[Citation] = []
-    for result in kept_results(results):
+    shown = kept_results(results)
+    out: dict[tuple[str, str | None], Citation] = {}
+    for result, named in zip(shown, _named_in(shown, answer), strict=True):
         href = (
             preview_url(result.citation)
             if isinstance(result.citation, DocumentCitation)
             else None
         )
         label = clean_label(passage_label(result))
-        if (label, href) in seen:
-            continue
-        seen.add((label, href))
-        out.append(Citation(label=label, href=href))
-    return tuple(out)
+        previous = out.get((label, href))
+        out[label, href] = Citation(
+            label=label,
+            href=href,
+            named=named or (previous is not None and previous.named),
+        )
+    return tuple(out.values())

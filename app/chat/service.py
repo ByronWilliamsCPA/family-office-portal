@@ -104,7 +104,8 @@ class ChatOutcome:
     Attributes:
         question (str): The question as asked.
         paragraphs (tuple[str, ...]): Answer text, plain.
-        citations (tuple[Citation, ...]): Sources searched for the answer.
+        citations (tuple[Citation, ...]): Sources searched for the answer,
+            each marked when the answer names it.
         balances (tuple[AccountBalance, ...]): Account figures from the table.
         totals (tuple[BalanceTotal, ...]): Totals that answer the question.
         notice (str | None): A plain note shown with the answer, for example
@@ -511,10 +512,11 @@ def _outcome(
     table: BalanceTable,
     results: tuple[SearchResult, ...],
 ) -> ChatOutcome:
+    paragraphs = answer_paragraphs(answer.text)
     return ChatOutcome(
         question=text,
-        paragraphs=answer_paragraphs(answer.text),
-        citations=citations(results),
+        paragraphs=paragraphs,
+        citations=citations(results, "\n".join(paragraphs)),
         balances=table.accounts_named_in(text, answer.text),
         totals=table.totals_for(text),
         notice=MSG_CUT_SHORT if answer.truncated else None,

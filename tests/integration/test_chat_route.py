@@ -1055,6 +1055,32 @@ async def test_no_hidden_passage_warning_when_nothing_is_missing(
     assert [e for e in logs if e["event"] == "chat_passages_hidden"] == []
 
 
+@pytest.mark.usefixtures("chat_env", "searcher")
+async def test_sources_are_split_into_named_and_only_checked(
+    client: AsyncClient, model: FakeModel
+) -> None:
+    """The page does not present a passage the answer never named as its source."""
+    model.answer = "Paid quarterly (Operating Agreement, pages 4 to 5)."
+    text = await _ask(client)
+    named, _, checked = text.partition("Other documents that were checked")
+    assert "Sources named in the answer" in named
+    assert "Operating Agreement (January 2, 2026), pages 4 to 5" in named
+    assert "Tax law reference 4.4" not in named
+    assert "Tax law reference 4.4" in checked
+
+
+@pytest.mark.usefixtures("chat_env", "searcher")
+async def test_an_answer_that_names_no_source_claims_none(
+    client: AsyncClient, model: FakeModel
+) -> None:
+    """Every passage is then only something that was checked."""
+    model.answer = "The portal does not say."
+    text = await _ask(client)
+    assert "Documents that were checked" in text
+    assert "Sources named in the answer" not in text
+    assert "Other documents" not in text
+
+
 # --------------------------------------------------------------------------- #
 # Balances shown with an answer
 # --------------------------------------------------------------------------- #

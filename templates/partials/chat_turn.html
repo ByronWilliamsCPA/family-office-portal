@@ -1,3 +1,10 @@
+{% macro source_list(sources) %}
+<ul class="mt-1 space-y-1">
+  {% for source in sources %}
+  <li>{% if source.href %}<a class="inline-block py-2 text-blue-800 underline" href="{{ source.href }}">{{ source.label }}</a>{% else %}{{ source.label }}{% endif %}</li>
+  {% endfor %}
+</ul>
+{% endmacro %}
 {# One question and its answer. Model text is shown as escaped plain text;
    the only links are the portal's own citation links. A question turned away
    by the rate limit has no question text and shows only its sentence. #}
@@ -35,13 +42,15 @@
   </div>
   {% endif %}
   {% if not outcome.error %}
-  {% if outcome.citations %}
-  <h3 class="mt-4 font-semibold">Sources</h3>
-  <ul class="mt-1 space-y-1">
-    {% for source in outcome.citations %}
-    <li>{% if source.href %}<a class="inline-block py-2 text-blue-800 underline" href="{{ source.href }}">{{ source.label }}</a>{% else %}{{ source.label }}{% endif %}</li>
-    {% endfor %}
-  </ul>
+  {% set named = outcome.citations | selectattr("named") | list %}
+  {% set checked = outcome.citations | rejectattr("named") | list %}
+  {% if named %}
+  <h3 class="mt-4 font-semibold">Sources named in the answer</h3>
+  {{ source_list(named) }}
+  {% endif %}
+  {% if checked %}
+  <h3 class="mt-4 font-semibold">{% if named %}Other documents that were checked{% else %}Documents that were checked{% endif %}</h3>
+  {{ source_list(checked) }}
   {% endif %}
   <p class="mt-4 text-base text-slate-500">Educational, not legal or tax advice.</p>
   {% endif %}
