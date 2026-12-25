@@ -11,14 +11,14 @@ or fail a build for one that was accepted.
 
 from __future__ import annotations
 
+import io
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+from PIL import Image, ImageMath
 
-from app.chat.images import ACCEPTED_FORMATS
+from app.chat.images import ACCEPTED_FORMATS, ImageError, prepare_image
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -61,30 +61,48 @@ def test_pyproject_ignores_exactly_the_active_entries() -> None:
     assert _pyproject_ids() == _active_ids()
 
 
-def test_pillow_imagemath_is_not_reachable() -> None:
-    """CVE-2026-137940 stays unreachable: no ImageMath, no TIFF uploads.
+def _picture(fmt: str) -> bytes:
+    """Return a small picture; GIF gets two frames, the riskiest case."""
+    out = io.BytesIO()
+    first = Image.new("RGB", (8, 8), (10, 20, 30))
+    if fmt == "GIF":
+        second = Image.new("RGB", (8, 8), (200, 20, 30))
+        first.save(out, format=fmt, save_all=True, append_images=[second])
+    else:
+        first.save(out, format=fmt)
+    return out.getvalue()
 
-    A fresh interpreter is used because another test could import the module.
+
+@pytest.mark.parametrize("fmt", sorted(ACCEPTED_FORMATS - {"MPO"}))
+def test_preparing_a_picture_never_evaluates_imagemath(
+    fmt: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CVE-2026-137940 is a crash in ImageMath, which no upload reaches.
+
+    Pillow 12 imports the module for its GIF writer, so "not imported" would be
+    the wrong check; the portal only reads GIF and only writes JPEG.
     """
-    probe = (
-        "import sys, app.chat.images\n"
-        "from PIL import Image\n"
-        "Image.init()\n"
-        "print('PIL.ImageMath' in sys.modules)\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", probe],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    used = [
+    raw = _picture(fmt)
+
+    def _refuse(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("ImageMath was evaluated while preparing an upload")
+
+    monkeypatch.setattr(ImageMath, "lambda_eval", _refuse)
+    monkeypatch.setattr(ImageMath, "unsafe_eval", _refuse)
+
+    assert prepare_image(raw).data.startswith(b"\xff\xd8")
+
+
+def test_the_advisory_tiff_is_refused_and_the_app_never_names_imagemath() -> None:
+    """The crafted file is a 32-bit signed TIFF, a format the portal refuses."""
+    out = io.BytesIO()
+    Image.new("I", (1, 1), -(2**31)).save(out, format="TIFF")
+    named = [
         path
         for path in (ROOT / "app").rglob("*.py")
         if "ImageMath" in path.read_text(encoding="utf-8")
     ]
 
-    assert result.stdout.strip() == "False"
-    assert used == []
-    assert "TIFF" not in ACCEPTED_FORMATS
+    with pytest.raises(ImageError):
+        prepare_image(out.getvalue())
+    assert named == []

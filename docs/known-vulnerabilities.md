@@ -39,7 +39,7 @@ an entry is resolved, remove the id from all three and move the entry below.
 | Fixed in | no fixed release available; the fix is merged upstream (Pillow pull request 10641) but not released as of 2026-12-25 |
 | First detected | 2026-12-24 |
 | Reassessment due | 2027-02-22 (60 days from first detected) |
-| Mitigation | Not reachable in the portal. The flaw is a crash in `PIL.ImageMath` integer divide and modulo on a crafted mode `I` image. The portal never imports `ImageMath`, no Pillow module it loads imports it, and `app/chat/images.py`, the only code that uses Pillow, opens only the JPEG, PNG, WebP, GIF and BMP decoders, so the TIFF route described in the advisory is refused. A test keeps both facts true. |
+| Mitigation | Not reachable in the portal. The flaw is a crash in `PIL.ImageMath` integer divide and modulo on a crafted mode `I` image. The portal never calls `ImageMath`. `app/chat/images.py`, the only code that uses Pillow, opens only the JPEG, PNG, WebP, GIF and BMP decoders, so the TIFF route described in the advisory is refused, and it writes only JPEG. (Pillow 12.3.0 uses `ImageMath` in its animated GIF writer, which the portal never runs; Pillow 13.0.0, the version in the Python 3.12 image, does not use it at all.) Tests check that preparing each accepted format never evaluates `ImageMath` and that the crafted TIFF is refused. |
 | Action when fixed | Upgrade pillow in `uv.lock` to the first fixed release, then resolve this entry. |
 | Tracking | [python-pillow/Pillow#10641](https://github.com/python-pillow/Pillow/pull/10641) |
 
