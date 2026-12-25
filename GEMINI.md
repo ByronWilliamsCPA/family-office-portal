@@ -30,7 +30,7 @@ Most project context, conventions, and rules are written for Claude Code.
 
 | Layer           | Technology                                  |
 |-----------------|---------------------------------------------|
-| Web framework   | FastAPI (Python 3.12)                       |
+| Web framework   | FastAPI (Python 3.12, 3.10 at least)        |
 | Templates       | Jinja2 (server-rendered, no SPA)            |
 | Interactivity   | HTMX (vendored static asset)                |
 | CSS             | Tailwind CSS (compiled via CLI binary)      |
@@ -54,8 +54,11 @@ Most project context, conventions, and rules are written for Claude Code.
   writers, apart from the balance intake route. See ADR-003.
 - **Stale data**: a stale section must show the last cached value with a "last
   updated" label, never an error page or blank section.
-- **Python 3.12 only**: do not introduce 3.13 syntax or features.
+- **Python versions**: Python 3.12 for development and the container; application code must also run on
+  3.10, the oldest supported version (CI tests 3.10 to 3.14), so use nothing added in
+  3.11 or later.
 - **Vendored assets only**: HTMX and Chart.js v4 are static files in `static/`,
   never CDN-loaded.
 - **Logging**: never log financial values, document contents, or full email
-  addresses; structlog JSON format only.
+  addresses; structlog only. (The project rules ask for JSON output; nothing
+  configures it yet.)
