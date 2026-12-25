@@ -8,10 +8,11 @@ date and owner. The index supplies the page number and the passage, nothing
 else.
 
 Embedding a query costs CPU on a shared service, so each person has a quota
-and one search at a time, counted apart from their questions. A search that
-takes longer than ``DEADLINE_SECONDS`` is answered with a sentence instead of
-a page that hangs; it keeps running, and keeps the person's one turn, until
-its own request timeouts end it.
+and one search at a time, counted apart from their questions. Asking again for
+the search already running (a second press of the button) waits for that one
+and costs nothing. A search that takes longer than ``DEADLINE_SECONDS`` is
+answered with a sentence instead of a page that hangs; it keeps running, and
+keeps the person's one turn, until its own request timeouts end it.
 
 Logs carry counts and timings only: never the words searched for, a document
 name or passage text.
@@ -84,8 +85,10 @@ MSG_TOO_FAST = (
 _COMMENTS = re.compile(r"<!--.*?-->", re.DOTALL)
 _MARKS = re.compile(r"[|*#]+|[-_]{3,}")
 
-# Searches that outlive their request must stay referenced until they finish.
-_running: set[asyncio.Task[SearchResponse | None]] = set()
+_Task = asyncio.Task["SearchResponse | None"]
+# The search each person has running. It is also the reference that keeps a
+# task alive after its request has gone.
+_running: dict[str, tuple[SearchRequest, _Task]] = {}
 
 
 @dataclass(frozen=True)
@@ -194,19 +197,48 @@ async def _run(
             await anyio.to_thread.run_sync(_close_quietly, searcher)
 
 
-def _finish(ticket: Ticket, task: asyncio.Task[SearchResponse | None]) -> None:
+def _finish(user: str, ticket: Ticket, task: _Task) -> None:
     """Free the person's turn when the search itself ends, however it ends.
 
     Args:
+        user (str): Whose search it was.
         ticket (Ticket): The person's limiter ticket.
-        task (asyncio.Task[SearchResponse | None]): The finished search.
+        task (_Task): The finished search.
     """
     ticket.release()
-    _running.discard(task)
+    entry = _running.get(user)
+    if entry is not None and entry[1] is task:
+        del _running[user]
     # Mark a late failure as seen; asyncio would otherwise log it with a
     # traceback when the task is dropped.
     if not task.cancelled():
         task.exception()
+
+
+def _start(
+    factory: Callable[[], SearchService | None], request: SearchRequest, user: str
+) -> tuple[_Task, Ticket | None] | Refusal:
+    """Return the person's search task for this request, starting it if needed.
+
+    Args:
+        factory (Callable[[], SearchService | None]): Builds the search service.
+        request (SearchRequest): What to search for.
+        user (str): Whose search it is.
+
+    Returns:
+        tuple[_Task, Ticket | None] | Refusal: The task, with the ticket when
+        this call started it, or why the person's limit refused it.
+    """
+    entry = _running.get(user)
+    if entry is not None and entry[0] == request:
+        return entry[1], None
+    ticket = LIMITER.acquire(user, SEARCH_LIMITS)
+    if isinstance(ticket, Refusal):
+        return ticket
+    task = asyncio.ensure_future(_run(factory, request))
+    _running[user] = (request, task)
+    task.add_done_callback(functools.partial(_finish, user, ticket))
+    return task, ticket
 
 
 async def _visible_passages(
@@ -272,25 +304,23 @@ async def search_inside(
     Returns:
         InsideResults: Documents found, or the sentence to show instead.
     """
-    ticket = LIMITER.acquire(user, SEARCH_LIMITS)
-    if isinstance(ticket, Refusal):
-        logger.info(
-            "document_search_rate_limited",
-            reason=ticket.reason,
-            retry_after=ticket.retry_after,
-        )
-        return InsideResults(
-            problem=_refusal_message(ticket), retry_after=ticket.retry_after
-        )
     request = SearchRequest(
         query,
         include_confidential=include_confidential,
         collections=(FAMILY_DOCS_COLLECTION,),
     )
     started = time.perf_counter()
-    task = asyncio.ensure_future(_run(factory, request))
-    _running.add(task)
-    task.add_done_callback(functools.partial(_finish, ticket))
+    begun = _start(factory, request, user)
+    if isinstance(begun, Refusal):
+        logger.info(
+            "document_search_rate_limited",
+            reason=begun.reason,
+            retry_after=begun.retry_after,
+        )
+        return InsideResults(
+            problem=_refusal_message(begun), retry_after=begun.retry_after
+        )
+    task, ticket = begun
     # ``wait`` does not cancel the search when the deadline passes: a thread
     # cannot be stopped, so the turn is kept until it really ends.
     done, _ = await asyncio.wait({task}, timeout=DEADLINE_SECONDS)
@@ -304,7 +334,8 @@ async def search_inside(
         logger.warning("document_search_failed", error_type=type(exc).__name__)
         return InsideResults(problem=MSG_FAILED)
     if response is None:
-        ticket.refund()
+        if ticket is not None:
+            ticket.refund()
         return InsideResults(connected=False)
     passages = await _visible_passages(
         response.results, query, include_confidential=include_confidential

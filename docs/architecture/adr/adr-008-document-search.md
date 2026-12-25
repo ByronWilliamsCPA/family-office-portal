@@ -167,7 +167,9 @@ holds for an API: this route returns a portal page, not search data.
 - Each person has their own limit, ten searches a minute and a hundred an hour,
   and one search at a time. It is a separate instance of the question limiter
   (`app.chat.limits`), so searches and questions never use up each other's
-  quota. A refused search gets 429 with `Retry-After`.
+  quota. A refused search gets 429 with `Retry-After`. Asking again for the
+  search already running, as a second press of the button does, waits for that
+  search and counts once.
 - A search that takes longer than 15 seconds is answered with a sentence. The
   worker thread cannot be stopped, so it runs on until its own request
   timeouts, and the person's one turn is held until then.

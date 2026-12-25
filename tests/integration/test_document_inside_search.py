@@ -72,6 +72,7 @@ def limiter(clock: FakeClock, monkeypatch: pytest.MonkeyPatch) -> ChatLimiter:
     """Give every test a fresh search limiter on a fake clock."""
     fresh = ChatLimiter(clock=clock)
     monkeypatch.setattr(document_search, "LIMITER", fresh)
+    monkeypatch.setattr(document_search, "_running", {})
     return fresh
 
 
@@ -425,6 +426,31 @@ async def test_a_slow_search_says_so_and_holds_the_turn_until_it_ends(
     assert "Alder Agreement.pdf" in third.text
     assert searcher.closed == 2
     assert [r.query for r in searcher.requests] == ["one", "three"]
+
+
+@pytest.mark.usefixtures("connected", "library")
+async def test_pressing_the_button_twice_runs_one_search(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    limiter: ChatLimiter,
+) -> None:
+    """The browser shows the second answer, so it must not be a refusal."""
+    searcher = SlowSearcher(results=HITS)
+    _use(monkeypatch, searcher)
+    monkeypatch.setattr(document_search, "SEARCH_LIMITS", Limits(1, 1))
+    async with client as ac:
+        presses = [
+            asyncio.ensure_future(ac.get("/documents/inside", params={"q": "one"}))
+            for _ in range(2)
+        ]
+        await asyncio.sleep(0.1)
+        searcher.gate.set()
+        answers = await asyncio.gather(*presses)
+    for answer in answers:
+        assert answer.status_code == 200
+        assert "Alder Agreement.pdf" in answer.text
+    assert len(searcher.requests) == 1
+    assert limiter.in_flight_count == 0
 
 
 @pytest.mark.usefixtures("connected", "library")
