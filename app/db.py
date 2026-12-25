@@ -123,8 +123,11 @@ CREATE TABLE IF NOT EXISTS balances_daily (
 """
 
 
-# How long one copy of the database may take before it is given up.
+# How long one copy of the database may wait before it is given up.
 COPY_TIMEOUT_SECONDS = 60.0
+
+# SQLite's code for "the copy is complete" (a named constant only from 3.11).
+_SQLITE_DONE = 101
 
 
 def _apply_pragmas(conn: sqlite3.Connection) -> None:
@@ -215,15 +218,16 @@ def copy_database(
     Args:
         conn (sqlite3.Connection): Database to copy; it may be in use.
         target (Path): File to create. An existing file is replaced.
-        timeout_seconds (float): Give up after this long. SQLite's backup
+        timeout_seconds (float): Stop waiting after this long. SQLite's backup
             retries a locked source without end, so without a limit a stuck
-            lock would leave the caller waiting with nothing logged. A copy
-            that runs out of time ends in ``sqlite3.OperationalError``.
+            lock would leave the caller waiting with nothing logged. A wait
+            that runs out ends in ``sqlite3.OperationalError``; a copy that
+            is complete is kept however long it took.
     """
     deadline = time.monotonic() + timeout_seconds
 
-    def _in_time(_status: int, _remaining: int, _total: int) -> None:
-        if time.monotonic() > deadline:
+    def _in_time(status: int, _remaining: int, _total: int) -> None:
+        if status != _SQLITE_DONE and time.monotonic() > deadline:
             msg = "copying the database took too long"
             raise sqlite3.OperationalError(msg)
 

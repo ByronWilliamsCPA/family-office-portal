@@ -6,39 +6,45 @@
 a verified copy and only then retires old ones. It is a command for the
 deployment to schedule once a day, never called by the web process. It is
 safe while the portal runs: SQLite's online backup reads one consistent
-snapshot and does not block the writer.
+snapshot and does not block the writer. ``DISPLAY_TIMEZONE`` (default UTC)
+says which day was still open when a backup was made.
 
 Each run writes ``portal-YYYYMMDD-HHMMSS.db`` (UTC), a single self-contained
 file readable only by the user that made it. The copy gets that name only
 after it has been checked, so a file with that name is always a whole backup
 that had every earlier day. A copy that lost history is kept apart, as
-``portal-....db.refused``, and is never counted as a backup.
+``portal-....db.refused``, and is never counted as a backup. While runs are
+refused, those copies are the only ones that hold the newest days.
 
 Exit status: 0 when the backup was made; 1 when it could not be made or
 checked, or when something is wrong enough that no old backup was deleted
 (history missing or changed, an unreadable older backup, a backup dated in the
-future, another run still going); 2 when the command is not set up properly.
+future, an old file that would not delete, another run still going); 2 when
+the command is not set up properly.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import os
 import re
 import sqlite3
 import sys
-from contextlib import closing, contextmanager
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import structlog
 
+from app.config import zone_named
 from app.db import copy_database, remove_database_file
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
+    from datetime import tzinfo
 
 logger = structlog.get_logger(__name__)
 
@@ -57,20 +63,24 @@ _LEFTOVER = re.compile(r"portal-\d{8}-\d{6}\.db\.partial(-wal|-shm|-journal)?")
 _REFUSED = re.compile(r"portal-\d{8}-\d{6}\.db\.refused")
 _LOCK_NAME = ".backup.lock"
 
-# Days of the old backup that the new copy lost: a row of a day that was
-# already final is gone or changed, or a whole day is gone.
+# Days of an earlier copy that the new one lost. A past day's figures are
+# final. Today's may still be corrected by another delivery, but no provider
+# (the text before the colon of an account id) ever leaves a day.
 _LOST_DAYS = """
 SELECT date FROM (
-    SELECT date, account_id, value_cents FROM main.balances_daily
-     WHERE date < (SELECT MAX(date) FROM main.balances_daily)
+    SELECT date, account_id, value_cents, {old_currency} FROM main.balances_daily
+     WHERE date < :today
+       AND date < (SELECT MAX(date) FROM main.balances_daily)
     EXCEPT
-    SELECT date, account_id, value_cents FROM fresh.balances_daily
+    SELECT date, account_id, value_cents, {new_currency} FROM fresh.balances_daily
 )
 UNION
 SELECT date FROM (
-    SELECT date FROM main.balances_daily
+    SELECT date, substr(account_id, 1, instr(account_id, ':'))
+      FROM main.balances_daily
     EXCEPT
-    SELECT date FROM fresh.balances_daily
+    SELECT date, substr(account_id, 1, instr(account_id, ':'))
+      FROM fresh.balances_daily
 )
 """
 
@@ -109,28 +119,64 @@ def history_dates(path: Path) -> frozenset[str]:
     return frozenset(str(row[0]) for row in rows)
 
 
-def _lost_days(backup: Path, fresh: Path) -> set[str]:
-    """Return the days of ``backup`` that ``fresh`` no longer holds as they were.
+def _stamp(name: str) -> datetime | None:
+    """Return the time a finished backup's name gives, or None for other names."""
+    match = _NAME.fullmatch(name)
+    if match is None:
+        return None
+    try:
+        parsed = datetime.strptime(match[1], "%Y%m%d-%H%M%S")
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=timezone.utc)
 
-    A day is final once a later one exists. The newest day of a backup may
-    still be corrected by a same-day delivery, so only its presence is
-    required.
+
+def _currency_of(conn: sqlite3.Connection, schema: str) -> str:
+    """Name the currency of a copy's history rows, as SQL.
+
+    A copy made before the first schema upgrade has no such column and holds
+    US dollars only.
 
     Args:
-        backup (Path): An earlier backup.
-        fresh (Path): The copy just made.
+        conn (sqlite3.Connection): Connection with the copy open as ``schema``.
+        schema (str): ``main`` or ``fresh``.
+
+    Returns:
+        str: The column name, or the literal that stands in for it.
+    """
+    columns = conn.execute(
+        "SELECT name FROM pragma_table_info('balances_daily', ?)", (schema,)
+    )
+    return "currency" if ("currency",) in columns.fetchall() else "'USD'"
+
+
+def _lost_days(earlier: Path, fresh: Path, zone: tzinfo) -> set[str]:
+    """Return the days of ``earlier`` that ``fresh`` no longer holds as they were.
+
+    Args:
+        earlier (Path): An earlier backup, or an earlier refused copy.
+        fresh (Path): The copy to check.
+        zone (tzinfo): Time zone that history days are dated in.
 
     Returns:
         set[str]: Dates with missing or altered history; empty when all is well.
     """
-    with closing(_open_existing(backup, "ro")) as conn:
+    made = _stamp(earlier.name.removesuffix(".refused"))
+    today = made.astimezone(zone).date().isoformat() if made else ""
+    with closing(_open_existing(earlier, "ro")) as conn:
         conn.execute(
             "ATTACH DATABASE ? AS fresh", (f"{fresh.resolve().as_uri()}?mode=ro",)
         )
-        return {str(row[0]) for row in conn.execute(_LOST_DAYS)}
+        query = _LOST_DAYS.format(  # only the two literals of _currency_of
+            old_currency=_currency_of(conn, "main"),
+            new_currency=_currency_of(conn, "fresh"),
+        )
+        return {str(row[0]) for row in conn.execute(query, {"today": today})}
 
 
-def _compare(backups: list[Path], fresh: Path) -> tuple[set[str], list[str], list[str]]:
+def _compare(
+    backups: list[Path], fresh: Path, zone: tzinfo
+) -> tuple[set[str], list[str], list[str]]:
     """Check the new copy against every kept backup.
 
     Every kept backup counts, not only the latest, so one run can never lower
@@ -139,6 +185,7 @@ def _compare(backups: list[Path], fresh: Path) -> tuple[set[str], list[str], lis
     Args:
         backups (list[Path]): Finished backup files.
         fresh (Path): The copy just made.
+        zone (tzinfo): Time zone that history days are dated in.
 
     Returns:
         tuple[set[str], list[str], list[str]]: Lost days, the names of the
@@ -149,7 +196,7 @@ def _compare(backups: list[Path], fresh: Path) -> tuple[set[str], list[str], lis
     unreadable: list[str] = []
     for path in backups:
         try:
-            days = _lost_days(path, fresh)
+            days = _lost_days(path, fresh, zone)
         except sqlite3.Error:
             unreadable.append(path.name)
             continue
@@ -171,16 +218,13 @@ def existing_backups(directory: Path) -> list[Path]:
     Returns:
         list[Path]: Backup files in date order.
     """
-    return sorted(p for p in directory.iterdir() if _NAME.fullmatch(p.name))
+    return sorted(p for p in directory.iterdir() if _stamp(p.name) is not None)
 
 
 def _dated_after(path: Path, moment: datetime) -> bool:
     """Return whether a backup's name gives a time after ``moment``."""
-    match = _NAME.fullmatch(path.name)
-    if match is None:
-        return False
-    stamp = datetime.strptime(match[1], "%Y%m%d-%H%M%S").replace(tzinfo=timezone.utc)
-    return stamp > moment
+    made = _stamp(path.name)
+    return made is not None and made > moment
 
 
 def _write_checked_copy(source: Path, target: Path) -> frozenset[str]:
@@ -210,14 +254,18 @@ def _free_name(directory: Path, moment: datetime) -> str:
     """Return the first unused backup name at or after ``moment``."""
     while True:
         name = f"portal-{moment.astimezone(timezone.utc):%Y%m%d-%H%M%S}.db"
-        if not (directory / name).exists():
+        taken = (directory / name, directory / f"{name}.refused")
+        if not any(path.exists() for path in taken):
             return name
         moment += timedelta(seconds=1)
 
 
-@contextmanager
+@contextlib.contextmanager
 def _only_run(directory: Path) -> Generator[None, None, None]:
     """Hold the directory's lock, so that two runs never work in it at once.
+
+    The lock needs no write access, so a lock file left by a run as another
+    user does not stop later runs.
 
     Args:
         directory (Path): Backup directory.
@@ -228,46 +276,76 @@ def _only_run(directory: Path) -> Generator[None, None, None]:
     Raises:
         BackupError: When another run holds it.
     """
-    with (directory / _LOCK_NAME).open("a") as handle:
+    path = directory / _LOCK_NAME
+    try:
+        handle = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    except PermissionError:
+        handle = os.open(path, os.O_RDONLY)
+    try:
+        with contextlib.suppress(OSError):  # only its owner may change it
+            os.fchmod(handle, 0o644)
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             msg = "already_running"
             raise BackupError(msg) from exc
         yield
+    finally:
+        os.close(handle)
 
 
-def _set_aside(partial: Path, directory: Path, name: str) -> str:
-    """Keep a refused copy under a name no one will restore by mistake.
+def _set_aside(partial: Path, directory: Path, name: str, zone: tzinfo) -> str:
+    """Keep a refused copy under a name no one will mistake for a backup.
 
-    Only the latest is kept: it is the live data as it is now.
+    While runs are refused these hold the only copy of the newest days, so an
+    earlier one is deleted only when the new one has everything in it.
 
     Args:
         partial (Path): The refused copy.
         directory (Path): Backup directory.
         name (str): The backup name the copy would have had.
+        zone (tzinfo): Time zone that history days are dated in.
 
     Returns:
         str: The name it was given.
     """
-    for old in directory.iterdir():
-        if _REFUSED.fullmatch(old.name):
-            old.unlink()
+    earlier = [p for p in directory.iterdir() if _REFUSED.fullmatch(p.name)]
     target = directory / f"{name}.refused"
     partial.replace(target)
+    for old in earlier:
+        # One that cannot be read or deleted simply stays.
+        with contextlib.suppress(OSError, sqlite3.Error):
+            if not _lost_days(old, target, zone):
+                old.unlink()
     return target.name
+
+
+def _delete(paths: list[Path]) -> list[str]:
+    """Delete old backups and return the names of those that would not go."""
+    stuck: list[str] = []
+    for path in paths:
+        try:
+            path.unlink()
+        except OSError:
+            stuck.append(path.name)
+    return stuck
 
 
 def back_up(source: Path, directory: Path, *, keep: int, now: datetime) -> bool:
     """Make one checked backup, then delete the oldest beyond ``keep``.
 
     #CRITICAL: data integrity: old backups are deleted only after the new one
-    passed its checks, holds every final row the kept backups hold, and every
-    one of those could be read. A damaged, emptied or recreated database can
-    therefore never push good history out. The file written by this run is
+    passed its checks, holds every past figure the kept backups hold, and
+    every one of those could be read. A damaged, emptied or recreated database
+    can therefore never push good history out. The file written by this run is
     never deleted by it, and no finished backup is written over.
     #VERIFY: tests/unit/test_backup.py covers lost and altered rows, a
     recreated database, an unreadable backup, a wrong clock and two runs.
+
+    #ASSUME: data integrity: the portal writes history only for the current
+    day in ``DISPLAY_TIMEZONE`` and never removes a provider from a day.
+    #VERIFY: app/scheduler.py and app/balances.py; a change there that
+    rewrites past days must change ``_LOST_DAYS`` with it.
 
     Args:
         source (Path): Live database file.
@@ -279,6 +357,7 @@ def back_up(source: Path, directory: Path, *, keep: int, now: datetime) -> bool:
         bool: True when all is well, False when something kept the old
         backups from being rotated.
     """
+    zone = zone_named(os.environ.get("DISPLAY_TIMEZONE") or "UTC")
     with _only_run(directory):
         for leftover in directory.iterdir():
             if _LEFTOVER.fullmatch(leftover.name):
@@ -288,11 +367,11 @@ def back_up(source: Path, directory: Path, *, keep: int, now: datetime) -> bool:
         partial = directory / f"{name}.partial"
         try:
             days = len(_write_checked_copy(source, partial))
-            lost, holders, unreadable = _compare(before, partial)
+            lost, holders, unreadable = _compare(before, partial, zone)
             if lost:
                 logger.error(
                     "backup_history_lost",
-                    file=_set_aside(partial, directory, name),
+                    file=_set_aside(partial, directory, name, zone),
                     missing_days=len(lost),
                     first=min(lost),
                     last=max(lost),
@@ -311,8 +390,10 @@ def back_up(source: Path, directory: Path, *, keep: int, now: datetime) -> bool:
             return False
         # ``before`` does not hold the new file, so it is never among these.
         deleted = before[: max(len(before) - (keep - 1), 0)]
-        for old in deleted:
-            old.unlink()
+        stuck = _delete(deleted)
+        if stuck:
+            logger.error("backup_rotation_failed", file=name, files=stuck)
+            return False
     logger.info("backup_done", file=name, days=days, deleted=len(deleted))
     return True
 

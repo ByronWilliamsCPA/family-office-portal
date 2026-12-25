@@ -212,11 +212,152 @@ def test_a_backup_dated_in_the_future_never_costs_the_new_one(
 def test_a_copy_that_cannot_finish_gives_up(database: Path, store: Path) -> None:
     """A source that stays locked must not leave the command waiting for good."""
     target = store / "copy.db"
-    with (
-        closing(sqlite3.connect(database)) as conn,
-        pytest.raises(sqlite3.OperationalError),
-    ):
+    with closing(sqlite3.connect(database)) as holder:
+        holder.execute("PRAGMA locking_mode=EXCLUSIVE")
+        with holder:
+            holder.execute("DELETE FROM balances_daily WHERE date = 'none'")
+            holder.execute("UPDATE balances_daily SET value_cents = value_cents")
+        with (
+            closing(sqlite3.connect(database, timeout=0)) as conn,
+            pytest.raises(sqlite3.OperationalError, match="too long"),
+        ):
+            db.copy_database(conn, target, timeout_seconds=0.2)
+
+
+def test_a_slow_copy_that_finished_is_kept(database: Path, store: Path) -> None:
+    """The time limit ends a wait; it does not throw away a complete copy."""
+    target = store / "copy.db"
+    with closing(sqlite3.connect(database)) as conn:
         db.copy_database(conn, target, timeout_seconds=-1)
+    assert len(backup.history_dates(target)) == 3
+
+
+def test_refused_copies_are_not_lost_to_a_later_worse_one(
+    database: Path, store: Path
+) -> None:
+    """While runs are refused, the refused copy holds the newest days."""
+    assert backup.back_up(database, store, keep=5, now=NOW)
+    _run(
+        database, "UPDATE balances_daily SET value_cents = 1 WHERE date < '2026-11-03'"
+    )
+    _add_days(database, 4, 6)
+    assert not backup.back_up(database, store, keep=5, now=NOW + timedelta(days=1))
+    (first,) = store.glob("*.refused")
+    _add_days(database, 10, 2)
+    assert not backup.back_up(database, store, keep=5, now=NOW + timedelta(days=2))
+    (second,) = store.glob("*.refused")
+    assert second != first
+    _run(database, "DELETE FROM balances_daily")
+    _add_days(database, 20, 1)
+    assert not backup.back_up(database, store, keep=5, now=NOW + timedelta(days=3))
+    assert second.exists()
+    assert len(backup.history_dates(second)) == 11
+    assert len(list(store.glob("*.refused"))) == 2
+
+
+@pytest.mark.parametrize("zone", ["UTC", "America/Los_Angeles"])
+def test_today_may_change_even_with_a_later_row(
+    database: Path, store: Path, monkeypatch: pytest.MonkeyPatch, zone: str
+) -> None:
+    """A row dated ahead must not make today's ordinary deliveries look like loss."""
+    monkeypatch.setenv("DISPLAY_TIMEZONE", zone)
+    _run(
+        database,
+        "UPDATE balances_daily SET date = '2027-05-01' WHERE date = '2026-11-01'",
+    )
+    _run(
+        database,
+        "UPDATE balances_daily SET date = '2026-12-25' WHERE date = '2026-11-03'",
+    )
+    assert backup.back_up(database, store, keep=5, now=NOW)
+    _run(
+        database, "UPDATE balances_daily SET value_cents = 7 WHERE date = '2026-12-25'"
+    )
+    assert backup.back_up(database, store, keep=5, now=NOW + timedelta(days=1))
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "DELETE FROM balances_daily WHERE account_id = 'b:1' AND date = '2026-11-04'",
+        "UPDATE balances_daily SET currency = 'EUR' WHERE date = '2026-11-01'",
+    ],
+    ids=["a-whole-provider-on-the-newest-day", "currency"],
+)
+def test_a_lost_provider_or_currency_is_refused(
+    database: Path, store: Path, damage: str
+) -> None:
+    """Neither can come from an ordinary delivery."""
+    _run(
+        database,
+        "INSERT INTO balances_daily (date, account_id, category, value_cents, as_of) "
+        "VALUES ('2026-11-04', 'a:1', 'Cash', 1, '2026-11-04'), "
+        "('2026-11-04', 'b:1', 'Cash', 2, '2026-11-04')",
+    )
+    assert backup.back_up(database, store, keep=1, now=NOW)
+    good = backup.existing_backups(store)[0]
+    _run(database, damage)
+    assert not backup.back_up(database, store, keep=1, now=NOW + timedelta(days=1))
+    assert good.exists()
+
+
+def test_a_backup_without_a_currency_column_is_still_compared(
+    database: Path, store: Path
+) -> None:
+    """A copy made before the first schema upgrade holds US dollars only."""
+    old = store / "portal-20261201-000000.db"
+    with closing(sqlite3.connect(old)) as conn, conn:
+        conn.execute(
+            "CREATE TABLE balances_daily (date TEXT, account_id TEXT, "
+            "entity_id TEXT, category TEXT, value_cents INTEGER, as_of TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO balances_daily VALUES "
+            "('2026-11-01', 'a1', NULL, 'Cash', 100, '2026-11-01')"
+        )
+    assert backup.back_up(database, store, keep=5, now=NOW)
+
+
+def test_a_file_with_an_impossible_date_is_left_alone(
+    database: Path, store: Path
+) -> None:
+    """A hand-made name that is no date is not one of ours."""
+    odd = store / "portal-20261399-000000.db"
+    odd.write_bytes(b"x")
+    assert backup.back_up(database, store, keep=1, now=NOW)
+    assert odd.exists()
+    assert odd not in backup.existing_backups(store)
+
+
+def test_a_failed_delete_is_not_reported_as_no_backup(
+    database: Path, store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new copy exists even when an old one cannot be removed."""
+    assert backup.back_up(database, store, keep=5, now=NOW)
+    old = backup.existing_backups(store)[0]
+    real_unlink = type(old).unlink
+
+    def _refuse(path: Path, *, missing_ok: bool = False) -> None:
+        if path == old:
+            raise PermissionError
+        real_unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(type(old), "unlink", _refuse)
+    with capture_logs() as logs:
+        assert not backup.back_up(database, store, keep=1, now=NOW + timedelta(days=1))
+    assert logs[-1]["event"] == "backup_rotation_failed"
+    assert logs[-1]["files"] == [old.name]
+    assert len(backup.existing_backups(store)) == 2
+
+
+def test_the_lock_needs_no_write_access_and_is_readable_by_others(
+    database: Path, store: Path
+) -> None:
+    """A run made by another user must not stop every later one."""
+    lock = store / ".backup.lock"
+    lock.touch(mode=0o400)
+    assert backup.back_up(database, store, keep=5, now=NOW)
+    assert lock.stat().st_mode & 0o044
 
 
 def test_side_files_of_a_failed_run_are_cleared(database: Path, store: Path) -> None:

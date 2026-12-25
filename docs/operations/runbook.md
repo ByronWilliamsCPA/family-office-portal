@@ -156,13 +156,20 @@ Treat exit 1 as urgent. The log line says which case it is:
 
 | Log event | What happened | What to do |
 | --- | --- | --- |
-| `backup_history_lost` | A day, or a figure for a past day, that a kept backup holds is missing or different in the database. The line gives the dates and the backups that hold them (`held_by`). The new copy is set aside as `*.db.refused` and is not a backup | Find out why before anything else. Every later run fails the same way until the database holds that history again. If the change is understood and accepted (for example, a deliberate restore of an older copy), move the `held_by` backups to a safe place outside the directory |
+| `backup_history_lost` | A past day's amount or currency, or a whole provider on any day, that a kept backup holds is missing or different in the database. The line gives the dates and the backups that hold them (`held_by`). The new copy is set aside as `*.db.refused` | Find out why before anything else. Every later run fails the same way until the database holds that history again. If the change is understood and accepted (for example, a deliberate restore of an older copy), move the `held_by` backups to a safe place outside the directory |
 | `backup_unreadable` | An earlier backup could not be opened, so it could not be checked. The new backup was written | Look at the named files (often their owner or mode after a copy made as root). Fix or move them |
 | `backup_dated_in_the_future` | A kept backup is named later than now: a clock was wrong. The new backup was written | Check the host clock, then rename or move the named files |
-| `backup_failed` | No backup was written: the database could not be copied or failed SQLite's integrity check, the disk is full, or another run is still going (`reason=already_running`) | Fix the cause and run it again |
+| `backup_rotation_failed` | The new backup was written, but the named old files could not be deleted | Check their owner and the directory's permissions |
+| `backup_failed` | No backup was written: the database could not be copied or failed SQLite's integrity check, the disk is full, the directory cannot be written, or another run is still going (`reason=already_running`) | Fix the cause and run it again |
 
-A day's figures can change until the next day has its own, so a same-day
-delivery never raises an alarm.
+While runs are refused, no new backup is made, and the `*.db.refused` files are
+the only copies of the newest days. Do not delete them. Do not restore one as it
+is either: it lacks the history it was refused for. A later refused copy
+replaces an earlier one only when it holds everything in it.
+
+Today's figures can change until the day is over, so a same-day delivery never
+raises an alarm. If a wrong clock left a row dated in the future, delete the
+row, then move the backups that hold it out of the directory.
 
 Start-up also makes one copy of its own: before it upgrades the database schema
 it writes `<database-file>.before-upgrade-from-v<number>` beside the database,
@@ -203,8 +210,8 @@ emergency.
 1. Stop the portal container, so nothing writes while you replace the file.
 2. Move the old database aside together with its `-wal` and `-shm` files; do not
    delete them yet.
-3. Copy the chosen backup (a `.db` file, never a `.db.refused` one) to the path
-   in `SQLITE_PATH`.
+3. Copy the chosen backup (a `.db` file; a `.db.refused` one lacks history) to
+   the path in `SQLITE_PATH`.
 4. Make the file readable and writable by the container user (UID 65532 in the
    image), as the Dockerfile notes for the data volume.
 5. Start the portal. Start-up applies any missing schema migrations and the
