@@ -198,3 +198,43 @@ def test_a_tax_law_source_is_named_by_its_reference_number(
 ) -> None:
     """The number marks it; a figure that looks like the number does not."""
     assert len(_named(answer, tax_result("c"))) == count
+
+
+def test_markdown_marks_are_stripped_without_rendering_anything() -> None:
+    """A reader must not see hash marks, asterisks, backticks or rule rows."""
+    out = answer_paragraphs(
+        "## Answer\n\n**Distributions** are made __quarterly__:\n\n"
+        "```text\nSee `Section 4`.\n```\n\n"
+        "| Account | Balance |\n|:---|---:|\n| Checking | $1 |"
+    )
+    assert out == (
+        "Answer",
+        "Distributions are made quarterly:",
+        "See Section 4.",
+        "| Account | Balance |\n| Checking | $1 |",
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "- first item\n- second item",
+        "Rated *about* 4* stars.",
+        "#1 priority is the deed.",
+        "Account ****1234 and ****5678.",
+        "Sign here: __________ and date: ______",
+        "Keep __init__ay and file_name__x as written.",
+        "2 ** 3 is 8, and 4 ** 2 is 16.",
+    ],
+)
+def test_ordinary_text_that_looks_a_little_like_markdown_is_left_alone(
+    text: str,
+) -> None:
+    """Only whole marks are removed, so figures and blanks survive."""
+    assert answer_paragraphs(text) == (text,)
+
+
+def test_links_hidden_inside_marks_are_still_removed() -> None:
+    """Stripping marks must not let an address through."""
+    out = answer_paragraphs("**https://evil.example/a** and `www.evil.example`")
+    assert out == (f"{LINK_REMOVED} and {LINK_REMOVED}",)

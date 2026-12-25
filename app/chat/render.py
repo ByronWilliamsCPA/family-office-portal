@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: MIT
 """Turn a model answer and its search results into what the page shows.
 
-The answer is shown as plain text: no markdown is rendered, markdown images
-are dropped, markdown links keep only their words, reference-style link
-definitions (``[1]: https://...``) are removed, and bare web addresses are
-replaced. Jinja's autoescaping then turns any HTML the model wrote into
-visible text. The only links on the answer are the portal's own citation
+The answer is shown as plain text: no markdown is rendered. The marks a
+reader would see as stray symbols are removed (heading hashes, paired ``**``
+and ``__``, backticks and table rule rows), markdown images are dropped,
+markdown links keep only their words, reference-style link definitions
+(``[1]: https://...``) are removed, and bare web addresses are replaced.
+Jinja's autoescaping then turns any HTML the model wrote into visible text.
+The only links on the answer are the portal's own citation
 links, built here from search results, never from model text.
 
 #CRITICAL: security: a model answer cannot place a live link, image or HTML
@@ -30,6 +32,16 @@ if TYPE_CHECKING:
 
     from app.retrieval.search import SearchResult
 
+# Stray markdown marks. Only whole lines and matched pairs go, so a masked
+# account number or a blank signature line is left as written.
+_FENCE_LINE = re.compile(r"^[ \t]*(?:```|~~~)[^\n]*(?:\n|\Z)", re.MULTILINE)
+_TABLE_RULE = re.compile(
+    r"^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+(?:[ \t]*:?-+:?)?[ \t]*(?:\n|\Z)",
+    re.MULTILINE,
+)
+_HEADING_MARK = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+", re.MULTILINE)
+_BOLD = re.compile(r"(?<![\w*])\*\*(?=[^\s*])([^\n]+?)(?<=[^\s*])\*\*(?![\w*])")
+_UNDERLINED = re.compile(r"(?<!\w)__(?=[^\s_])([^\n]+?)(?<=[^\s_])__(?!\w)")
 _MD_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 # A reference-style link definition, ``[label]: target``, whose target looks
@@ -68,8 +80,16 @@ class Citation:
     named: bool = False
 
 
+def _without_marks(text: str) -> str:
+    for line_of_marks in (_FENCE_LINE, _TABLE_RULE, _HEADING_MARK):
+        text = line_of_marks.sub("", text)
+    for pair in (_BOLD, _UNDERLINED):
+        text = pair.sub(r"\1", text)
+    return text.replace("`", "")
+
+
 def answer_paragraphs(answer: str) -> tuple[str, ...]:
-    """Strip links and images from an answer and split it into paragraphs.
+    """Strip marks, links and images from an answer and split it into paragraphs.
 
     Args:
         answer (str): Model answer text.
@@ -78,7 +98,8 @@ def answer_paragraphs(answer: str) -> tuple[str, ...]:
         tuple[str, ...]: Plain-text paragraphs, still unescaped (the template
         escapes them).
     """
-    text = _MD_IMAGE.sub("", answer)
+    # Marks first: an address that was wrapped in them is then removed too.
+    text = _MD_IMAGE.sub("", _without_marks(answer))
     text = _MD_LINK.sub(r"\1", text)
     text = _REF_LINK_DEF.sub("", text)
     text = _URL.sub(LINK_REMOVED, text)
