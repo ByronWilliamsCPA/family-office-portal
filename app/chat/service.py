@@ -21,6 +21,13 @@ about 50 s in the worst case). #VERIFY by reading ``elapsed_ms`` from
 and check any reverse-proxy read timeout against search time plus the model
 timeout; fakes cannot prove latency.
 
+#ASSUME: data integrity: the ``document_id`` in the search index (the
+chunk-set file name the document pipeline writes) is the id the document
+service gives the portal. If the two differ, every Viewer question loses all
+family documents and an Admin's sources lose their links. #VERIFY with the
+document pipeline, and ask one question as a Viewer against live services;
+``chat_passages_hidden`` in the log counts the passages dropped for this.
+
 #CRITICAL: security: a Viewer must never see passage text from a document
 the portal hides from Viewers. Two barriers apply: the ``is_confidential``
 flag in the vector payload filters the search, and ``visible_results`` checks
@@ -35,7 +42,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 import anyio
@@ -55,11 +62,14 @@ from app.chat.instructions import (
 from app.chat.prompt import assemble_system_prompt
 from app.chat.render import answer_paragraphs, citations
 from app.chat.settings import ChatConfigError, ChatSettings, load_chat_settings
+from app.entity_status import clean_date
 from app.retrieval.search import DocumentCitation, SearchError, SearchRequest
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    import aiosqlite
 
     from app.chat.balances import AccountBalance, BalanceTable, BalanceTotal
     from app.chat.client import ChatClient, ModelAnswer
@@ -217,13 +227,19 @@ def _close_quietly(searcher: SearchService) -> None:
 async def visible_results(
     results: tuple[SearchResult, ...], *, is_admin: bool
 ) -> tuple[SearchResult, ...]:
-    """Keep only the results the caller may open in the portal.
+    """Check each family-document result against the portal's own documents.
 
     Tax-law passages are not tied to a document and always stay. A family
     document passage stays for an Admin, and for a Viewer only when the
     document is in the portal's cache and is not confidential, which is the
     rule the document preview route applies. A passage with no document id is
     dropped for a Viewer, because there is nothing to check it against.
+
+    A kept passage takes the document's cached name and date, so it is called
+    what the Documents page calls it, with the search payload filling any gap.
+    When the portal does not hold the document (an Admin only), the passage
+    loses its document id, so no link is built to a page that would answer
+    "not found".
 
     Args:
         results (tuple[SearchResult, ...]): Search results, best first.
@@ -232,23 +248,42 @@ async def visible_results(
     Returns:
         tuple[SearchResult, ...]: The results to use, in the same order.
     """
-    if is_admin:
-        return results
-    allowed: dict[str, bool] = {}
+    rows: dict[str, aiosqlite.Row | None] = {}
     kept: list[SearchResult] = []
+    unknown = 0
     for result in results:
         citation = result.citation
         if not isinstance(citation, DocumentCitation):
             kept.append(result)
             continue
         document_id = citation.document_id
-        if not document_id:
+        row = None
+        if document_id:
+            if document_id not in rows:
+                rows[document_id] = await cache.get_document(
+                    document_id, include_confidential=is_admin
+                )
+            row = rows[document_id]
+        if row is not None:
+            citation = replace(
+                citation,
+                title=row["name"] or citation.title,
+                document_date=clean_date(row["document_date"])
+                or citation.document_date,
+            )
+        elif is_admin:
+            citation = replace(citation, document_id=None)
+        else:
+            # Hidden as confidential is expected; absent from the portal is
+            # not, and is the only sign that the two sets of ids disagree.
+            if not document_id or not await cache.get_document(
+                document_id, include_confidential=True
+            ):
+                unknown += 1
             continue
-        if document_id not in allowed:
-            row = await cache.get_document(document_id, include_confidential=False)
-            allowed[document_id] = row is not None
-        if allowed[document_id]:
-            kept.append(result)
+        kept.append(replace(result, citation=citation))
+    if unknown:
+        logger.warning("chat_passages_hidden", count=unknown)
     return tuple(kept)
 
 

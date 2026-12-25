@@ -290,15 +290,16 @@ async def test_viewer_post_is_404_by_default(
 
 @pytest.mark.usefixtures("chat_env")
 async def test_htmx_answer_has_text_citations_and_label(
-    client: AsyncClient, model: FakeModel, searcher: FakeSearcher
+    client: AsyncClient, model: FakeModel, searcher: FakeSearcher, tmp_db_path: Path
 ) -> None:
     """The fragment shows the answer, citation links and the advice label."""
+    seed_documents(tmp_db_path)
     model.answer = "Distributions are quarterly (Operating Agreement, pages 4 to 5)."
     text = await _ask(client)
     assert "<html" not in text
     assert "Distributions are quarterly" in text
     assert 'href="/documents/doc-1/preview#page=4"' in text
-    assert "Operating Agreement (January 2, 2026), pages 4 to 5</a>" in text
+    assert "Made-up document doc-1 (January 2, 2026), pages 4 to 5</a>" in text
     assert "Tax law reference 4.4, &#34;Gifts&#34;" in text
     assert "Educational, not legal or tax advice." in text
     request = searcher.requests[0]
@@ -404,9 +405,10 @@ async def test_system_prompt_has_instructions_balances_and_sources(
 
 @pytest.mark.usefixtures("chat_env", "searcher")
 async def test_model_links_images_and_html_are_not_rendered(
-    client: AsyncClient, model: FakeModel
+    client: AsyncClient, model: FakeModel, tmp_db_path: Path
 ) -> None:
     """A markdown image, external links and HTML from the model stay inert."""
+    seed_documents(tmp_db_path)
     model.answer = (
         "Look ![pixel](https://evil.example/track.png) and "
         "[click here](https://evil.example/phish) or https://evil.example/raw "
@@ -940,6 +942,117 @@ async def test_a_complete_answer_has_no_cut_note(
     del model
     text = await _ask(client)
     assert MSG_CUT_SHORT not in text
+
+
+@pytest.mark.usefixtures("chat_env")
+async def test_admin_source_links_only_lead_to_documents_the_portal_holds(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    model: FakeModel,
+    tmp_db_path: Path,
+) -> None:
+    """A link to a document the portal does not hold would open "not found"."""
+    seed_documents(tmp_db_path, confidential=("doc-secret",))
+    hits = FakeSearcher(
+        results=(
+            doc_result("One.", document_id="doc-secret", title="Payload title"),
+            doc_result("Two.", document_id="doc-gone", title="Removed Deed"),
+        )
+    )
+    monkeypatch.setattr(chat_route, "build_search_service", lambda: hits)
+    text = await _ask(client)
+    assert 'href="/documents/doc-secret/preview#page=3"' in text
+    assert "/documents/doc-gone" not in text
+    # The uncached passage still went to the model and is still listed.
+    assert "Removed Deed (January 2, 2026), page 3" in text
+    assert "Two." in _system_prompt(model)
+
+
+@pytest.mark.parametrize("role", ["admin", "viewer"])
+@pytest.mark.usefixtures("chat_env")
+async def test_sources_are_named_and_dated_as_the_documents_page_has_them(  # noqa: PLR0913, PLR0917  # fixtures plus the role
+    client: AsyncClient,
+    viewer_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    model: FakeModel,
+    tmp_db_path: Path,
+    role: str,
+) -> None:
+    """The cached name and date win; the payload fills in when there is none."""
+    monkeypatch.setenv("CHAT_ENABLED_FOR", "all")
+    seed_documents(tmp_db_path)
+    with closing(sqlite3.connect(tmp_db_path)) as conn:
+        conn.execute(
+            "UPDATE documents SET document_date = '2024-03-01' WHERE id = 'doc-1'"
+        )
+        conn.commit()
+    hits = FakeSearcher(
+        results=(
+            doc_result("One.", document_id="doc-1", title=""),
+            doc_result("Two.", document_id="doc-2", title="Payload title"),
+        )
+    )
+    monkeypatch.setattr(chat_route, "build_search_service", lambda: hits)
+    text = await _ask(client, headers={} if role == "admin" else viewer_headers)
+    first = "Made-up document doc-1 (March 1, 2024), page 3"
+    second = "Made-up document doc-2 (January 2, 2026), page 3"
+    system = _system_prompt(model)
+    for label in (first, second):
+        assert f"{label}</a>" in text
+        assert f": {label}>>>" in system
+    assert "Untitled document" not in text
+    assert "Payload title" not in text
+
+
+@pytest.mark.usefixtures("chat_env")
+async def test_passages_hidden_because_the_portal_lacks_them_are_counted(
+    client: AsyncClient,
+    viewer_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    model: FakeModel,
+    tmp_db_path: Path,
+) -> None:
+    """A mismatch between index and portal ids must leave a trace to diagnose."""
+    del model
+    monkeypatch.setenv("CHAT_ENABLED_FOR", "all")
+    seed_documents(tmp_db_path, confidential=("doc-secret",))
+    hits = FakeSearcher(
+        results=(
+            doc_result("One.", document_id="doc-gone", title="Gone Deed"),
+            doc_result("Two.", document_id="doc-gone", title="Gone Deed"),
+            doc_result("Three.", document_id=None),
+            doc_result("Four.", document_id="doc-secret"),
+            doc_result("Five.", document_id="doc-1"),
+        )
+    )
+    monkeypatch.setattr(chat_route, "build_search_service", lambda: hits)
+    with capture_logs() as logs:
+        await _ask(client, headers=viewer_headers)
+    hidden = [e for e in logs if e["event"] == "chat_passages_hidden"]
+    # Confidential passages are meant to be hidden and are not counted.
+    assert hidden == [
+        {"event": "chat_passages_hidden", "log_level": "warning", "count": 3}
+    ]
+    dumped = json.dumps(logs, default=str)
+    assert "doc-gone" not in dumped
+    assert "Gone Deed" not in dumped
+
+
+@pytest.mark.usefixtures("chat_env", "model")
+async def test_no_hidden_passage_warning_when_nothing_is_missing(
+    client: AsyncClient,
+    viewer_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_db_path: Path,
+) -> None:
+    """Hiding a confidential passage from a Viewer is normal and not logged."""
+    monkeypatch.setenv("CHAT_ENABLED_FOR", "all")
+    seed_documents(tmp_db_path, confidential=("doc-secret",))
+    hits = FakeSearcher(results=(doc_result("One.", document_id="doc-secret"),))
+    monkeypatch.setattr(chat_route, "build_search_service", lambda: hits)
+    with capture_logs() as logs:
+        await _ask(client, headers=viewer_headers)
+    assert [e for e in logs if e["event"] == "chat_passages_hidden"] == []
 
 
 # --------------------------------------------------------------------------- #
