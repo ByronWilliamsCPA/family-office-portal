@@ -35,7 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sources are named and dated as on the Documents page, no longer link to a document the portal does not hold, and a section number in a family document no longer names a tax-law entry
 - Answers no longer show markdown symbols such as hash marks, double asterisks and backticks
 - The question form is no longer offered when document search is not connected
-- Leaving the page while a question is running now stops it, so a new question is not refused
+- Leaving the page while the answer is being written now stops it, so a new question is not refused
+- Back after a folder jump link and then a search now shows the page the address says
 - With JavaScript off, the question panel no longer says it is working before anything is asked, and the reply opens at the answer
 - The question box and picture button are easier to see, and the Ask button looks switched off while a question runs
 - Finding a document by name works with the words in any order, reads underscores and hyphens as spaces, and also matches the folder name and the owner

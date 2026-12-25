@@ -307,6 +307,25 @@ def test_a_jump_link_reaches_a_folder_far_down_and_back_returns(
     expect(jumps).to_be_in_viewport()
 
 
+def test_back_after_a_jump_and_a_search_shows_what_the_address_says(
+    visit: Callable[..., ConsolePage], library: PortalServer
+) -> None:
+    """A jump link must not leave old search results on a page Back returns to."""
+    opened = visit("/documents")
+    page = opened.page
+    page.get_by_role("navigation", name="Jump to a folder").get_by_role(
+        "link", name="Other (1)"
+    ).click()
+    box = page.locator("input[name='q']")
+    box.press_sequentially("insurance")
+    expect(page).to_have_url(re.compile(r"q=insurance"))
+    page.go_back()
+    expect(page).to_have_url(f"{library.base_url}/documents")
+    expect(box).to_have_value("")
+    expect(page.locator("#search-results")).to_be_empty()
+    assert opened.errors == []
+
+
 def test_jump_links_still_work_after_switching_views(
     visit: Callable[..., ConsolePage],
 ) -> None:
