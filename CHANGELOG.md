@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Hardened
 
+- A count-only warning (`chat_passages_hidden`) is logged when a Viewer loses search passages because the portal does not hold the document
 - Searching inside documents has its own per-person limit, separate from questions, runs one search at a time, never logs what was typed, and shows only documents the portal's own records allow for the signed-in person
 - Search results from inside documents hide social security, taxpayer, employer and account numbers written in the usual ways; numbers grouped some other way are still shown
 - Backend responses are limited in total read time and size, so a trickled or oversized response cannot hold a refresh job open; refresh requests ask for uncompressed answers
@@ -23,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Corrected
 
+- Two accounts with the same name are now both shown with an answer, each with its owner
+- A question about cash, investments, retirement, alternative investments or digital currency shows that total, not the total of all accounts; "including" one of them also shows the overall total, and "not counting" one leaves its total out
+- Sources are named and dated as on the Documents page, no longer link to a document the portal does not hold, and a section number in a family document no longer names a tax-law entry
+- Answers no longer show markdown symbols such as hash marks, double asterisks and backticks
+- The question form is no longer offered when document search is not connected
+- Leaving the page while a question is running now stops it, so a new question is not refused
+- With JavaScript off, the question panel no longer says it is working before anything is asked, and the reply opens at the answer
+- The question box and picture button are easier to see, and the Ask button looks switched off while a question runs
 - Finding a document by name works with the words in any order, reads underscores and hyphens as spaces, and also matches the folder name and the owner
 - Documents shows all seven folders in a fixed order, including empty ones
 - Document rows no longer squeeze to one word per line on an enlarged or narrow screen
@@ -50,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- When document search or the question service is down, the reply still shows the balances the question asks for and links to Finances and Documents
+- Reopening a question's answer page without JavaScript goes back to Home instead of showing an error
 - The Documents page can search what documents say, when document search is set up. It lists the closest documents with owner, date, page and a short excerpt, and works without JavaScript
 - Links above the document folders jump to each folder and show how many documents it holds
 - Early retries 5 and 15 minutes after a refresh fails because the backend could not be reached, timed out or answered 5xx
@@ -128,6 +139,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The list under an answer separates the sources the answer named from the other documents that were checked
+- Search keeps half of its places for family documents and half for tax rules when both have results, so one cannot push out the other
 - Document lists show the owner and date, so documents with the same name can be told apart, and say when search results are cut at 50
 - The Documents search box has an outline that is easy to see
 - The admin refresh status lists every known service, including ones that never ran or are not connected

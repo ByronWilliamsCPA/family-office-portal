@@ -332,6 +332,8 @@ Never implement password-based auth, OAuth flows, or session cookies.
   role (it must be a real `bool`). Keep the
   viewer filter `is_confidential == false` inside the Qdrant query; never
   replace it with filtering after results return, and never log query text.
+- Each searched collection keeps `top_k // n` of the places when both have
+  results (ADR-008 amendment of 2026-12-25).
 - Two routes call search: `POST /chat/ask` and `GET /documents/inside`. The second
   searches `family-docs` only, shows a hit only when `cache.get_document` returns
   it to the caller's role, never logs the query, and has its own
@@ -349,6 +351,8 @@ Never implement password-based auth, OAuth flows, or session cookies.
   time. Never commit that file or any part of it; tests write a short
   synthetic one. Chat is "not connected" when it is unset or unreadable.
   Tagged `#CRITICAL`.
+- The panel is "connected" only when the model, the instructions file and
+  document search are all set.
 - Build the model request only in `app.chat.client.build_payload`, from fixed
   fields. Never pass client form, query or JSON fields through (a client
   `chat_template_kwargs` must never reach the model). Read only
@@ -362,6 +366,17 @@ Never implement password-based auth, OAuth flows, or session cookies.
 - Render model text only through `app.chat.render.answer_paragraphs` and
   Jinja autoescaping; never `|safe`. Balances on screen come from the
   balance table, never from model text.
+- The balance box shows every account that shares a name, with its owner. A
+  question naming a category gets that category's total, one naming an account
+  gets no total, and others get the overall total (rules in ADR-009). When
+  search or the model fails, the figures still show, taken only from the
+  question text and the balance table.
+- Source names and dates come from the portal cache, and markdown marks are
+  stripped from answers.
+- `app.routes.chat._while_connected` cancels the model call when the browser
+  leaves. Keep the database reads and the search above the model call inside
+  the shield in `app.chat.service`, so a connection is never cut off half way.
+- `GET /chat/ask` redirects to Home behind the same role gate as the post.
 - Store no questions or answers, and log timings and counts only.
 - `CHAT_ENABLED_FOR` gates the route (404) and the panel; set
   `include_confidential` only from the signed-in role.
@@ -375,7 +390,8 @@ Never implement password-based auth, OAuth flows, or session cookies.
   declared body size (413), then the limiter (429 with `Retry-After`), and only
   then the form is read. A refused request records nothing.
 - Call `Ticket.refund` only for a request refused before any work (blank or
-  too long question, bad picture, chat not connected, body over the cap); a
+  too long question, bad picture, chat or document search not connected, body
+  over the cap); a
   question that reached search or the model counts even if it then fails. Always
   hold the ticket with `with ticket:` so the in-flight slot is released on
   success, refusal, timeout, error, disconnect and cancellation.

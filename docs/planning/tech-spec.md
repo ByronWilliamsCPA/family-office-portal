@@ -237,6 +237,7 @@ CREATE TABLE stale_warnings (
 | GET | `/admin/refresh-status` | Per-service refresh log | Admin only |
 | POST | `/admin/refresh/{service}` | Trigger manual refresh | Admin only |
 | GET | `/admin/manual-marks` | Accounts valued by hand, oldest first | Admin only |
+| GET | `/chat/ask` | Redirect a reopened answer page to Home (303); 404 when the flag does not allow the role | Viewer, Admin per `CHAT_ENABLED_FOR` |
 | POST | `/chat/ask` | Ask a question (question panel; HTMX fragment or Home page); 404 when the flag does not allow the role; 403 for a cross-site post; 413 for an oversized body | Viewer, Admin per `CHAT_ENABLED_FOR` |
 | POST | `/api/v1/balances` | Deliver account balances (collector) | `X-API-Key` header, not identity; disabled (404) when `BALANCE_INTAKE_API_KEY` is unset |
 
@@ -355,7 +356,8 @@ without its key is a configuration error:
 
 The question panel ([ADR-009](../architecture/adr/adr-009-chat-live-model-call.md))
 reads its optional settings in `app/chat/settings.py`. Chat shows "not
-connected" until the model URL and the instructions file are both usable; a
+connected" until the model URL and the instructions file are both usable and
+document search is configured; a
 model URL without its key stops startup:
 
 | Variable | Default | Purpose |
