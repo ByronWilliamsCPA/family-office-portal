@@ -413,6 +413,73 @@ def test_collections_are_merged_by_score_and_capped(
     assert "doc-weak" not in doc_ids(response)
 
 
+def _collections(response: search_module.SearchResponse) -> list[str]:
+    return [result.collection for result in response.results]
+
+
+@pytest.mark.parametrize("crowded", [FAMILY_DOCS_COLLECTION, TAX_LAW_COLLECTION])
+def test_one_collection_cannot_push_the_other_out(
+    search: SearchService, qdrant: QdrantClient, crowded: str
+) -> None:
+    """Many high scores on one side still leave the other its best passages."""
+    other = (
+        TAX_LAW_COLLECTION
+        if crowded == FAMILY_DOCS_COLLECTION
+        else FAMILY_DOCS_COLLECTION
+    )
+    for n in range(10):
+        if crowded == FAMILY_DOCS_COLLECTION:
+            add_doc(qdrant, f"strong-{n}", MATCHING)
+        else:
+            add_tax_law(qdrant, f"4.{n}", MATCHING)
+    for n in range(6):
+        if other == FAMILY_DOCS_COLLECTION:
+            add_doc(qdrant, f"weak-{n}", "manager and many other unrelated words")
+        else:
+            add_tax_law(qdrant, f"9.{n}", "manager and many other unrelated words")
+    response = search.search(SearchRequest(query=QUERY))
+    found = _collections(response)
+    assert len(found) == DEFAULT_TOP_K
+    assert found.count(other) == 4
+    scores = [r.score for r in response.results]
+    assert scores == sorted(scores, reverse=True)
+
+
+def test_a_share_a_collection_cannot_fill_goes_to_the_other(
+    search: SearchService, qdrant: QdrantClient
+) -> None:
+    """The share is for passages that exist, so no place is left empty."""
+    add_doc(qdrant, "only", "manager and many other unrelated words")
+    for n in range(10):
+        add_tax_law(qdrant, f"4.{n}", MATCHING)
+    response = search.search(SearchRequest(query=QUERY))
+    found = _collections(response)
+    assert found.count(TAX_LAW_COLLECTION) == DEFAULT_TOP_K - 1
+    assert doc_ids(response) == ["doc-only"]
+
+
+def test_a_share_never_admits_a_confidential_passage(
+    search: SearchService, qdrant: QdrantClient
+) -> None:
+    """A Viewer's family share is filled only by what the filter allows."""
+    add_doc(qdrant, "secret", MATCHING, is_confidential=True)
+    add_doc(qdrant, "open", "manager and many other unrelated words")
+    for n in range(10):
+        add_tax_law(qdrant, f"4.{n}", MATCHING)
+    response = search.search(SearchRequest(query=QUERY))
+    assert doc_ids(response) == ["doc-open"]
+
+
+def test_a_top_k_of_one_is_the_best_score(
+    search: SearchService, qdrant: QdrantClient
+) -> None:
+    """With fewer places than collections there is no share to give."""
+    add_doc(qdrant, "weak", "manager and many other unrelated words")
+    add_tax_law(qdrant, "1.1", MATCHING)
+    response = search.search(SearchRequest(query=QUERY, top_k=1))
+    assert _collections(response) == [TAX_LAW_COLLECTION]
+
+
 def test_missing_collection_is_skipped_and_reported(
     search: SearchService, qdrant: QdrantClient
 ) -> None:
