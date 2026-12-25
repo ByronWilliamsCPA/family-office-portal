@@ -265,7 +265,8 @@ repository. Everything else here is about this image and its database.
 1. Write down the tag that runs now (the one to go back to) and the database's
    schema number (the command below).
 2. Take a backup, check that it exits 0 and write down the file name in its
-   `backup_done` line (see "Take a backup").
+   `backup_done` line (see "Take a backup"). Copy that file somewhere outside the
+   backup directory: later runs delete all but the newest backups.
 3. In the infrastructure repository, pin the new tag and redeploy the portal. Give
    the sidecar that runs the indexer and tax-law commands the same tag.
 4. Start-up upgrades the database by itself. If the new image has a higher schema

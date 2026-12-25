@@ -554,9 +554,10 @@ or an error message visible to primary users. Backend errors during refresh are 
 
 ### Logging
 
-- **Format**: `structlog` with its default console output, one line per event (time,
-  level, event name, then `key=value` pairs). Nothing configures JSON output. Uvicorn
-  writes the request log.
+- **Format**: `structlog` writes one JSON object per line with `event`, `level`,
+  `timestamp` (UTC) and the event's own fields (`app/logging_setup.py`). A traceback
+  is plain text in `exception`, without local variables. Uvicorn writes the request
+  log in its own format.
 - **Levels**: INFO (start-up, successful refreshes, refused sign-ins with a reason
   category), WARNING (failed refreshes, `data_stale`, rate limits), ERROR (failed
   backups, failed searches)

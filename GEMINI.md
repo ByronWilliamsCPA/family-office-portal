@@ -60,5 +60,4 @@ Most project context, conventions, and rules are written for Claude Code.
 - **Vendored assets only**: HTMX and Chart.js v4 are static files in `static/`,
   never CDN-loaded.
 - **Logging**: never log financial values, document contents, or full email
-  addresses; structlog only. (The project rules ask for JSON output; nothing
-  configures it yet.)
+  addresses; structlog only, which writes one JSON object per line.

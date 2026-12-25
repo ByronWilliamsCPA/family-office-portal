@@ -36,7 +36,7 @@ uv run uvicorn app.main:app --reload --port 8000
 uv run pytest
 
 # Run a single test file
-uv run pytest tests/test_auth.py -v
+uv run pytest tests/unit/test_middleware.py -v
 
 # Type check
 uv run basedpyright
@@ -76,7 +76,14 @@ app/
                        # prompt, image prep, model client, answer rendering,
                        # and the per-user question limiter (limits.py)
   middleware/          # Authentik forward-auth JWT validation middleware (ADR-005)
+                       # and the response headers (security_headers.py)
   access_log.py        # Cuts query strings from uvicorn log lines
+  logging_setup.py     # structlog writes one JSON object per line
+  errors.py            # Plain-English error pages; JSON for admin and API callers
+  origin.py            # Cross-site check for routes a browser can post to
+  url_check.py         # Shared check for configured service URLs
+  document_files.py    # Streams document preview and download (ADR-007)
+  entity_status.py     # llc-manager's compliance status as portal labels
   routes/              # One module per section: home, documents, finances,
                        # portfolio, entities, health, admin; plus balances
                        # (POST /api/v1/balances, the key-authenticated intake)
@@ -211,8 +218,10 @@ Key documents to read before making architectural or data-model decisions:
   unset is "not connected": its refresh jobs skip with one log line and make no
   outbound call. #ASSUME backends implement the key check.
   #VERIFY with each backend before its URL and key are set in the deployment.
-- **Logging**: `structlog` in structured JSON format. Never log financial values,
-  document contents, or email addresses beyond INFO-level auth events.
+- **Logging**: `structlog` in structured JSON format, set up in
+  `app/logging_setup.py`; a traceback stays plain text so local values are never
+  recorded. Never log financial values, document contents, or email addresses
+  beyond INFO-level auth events.
 
 ## Authentication rules
 
