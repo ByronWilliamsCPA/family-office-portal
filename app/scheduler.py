@@ -283,24 +283,25 @@ def _record(
         duration_ms (int | None): How long the run took, when it ran.
     """
     try:
-        conn = connect_sync(load_settings().sqlite_path)
-        try:
-            conn.execute(
-                "INSERT INTO refresh_log "
-                "(service, status, message, rows, ran_at, duration_ms) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (
-                    service,
-                    status,
-                    (message or "")[:_MAX_MESSAGE_LENGTH] or None,
-                    rows,
-                    _now(),
-                    duration_ms,
-                ),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        with _WRITE_LOCK:
+            conn = connect_sync(load_settings().sqlite_path)
+            try:
+                conn.execute(
+                    "INSERT INTO refresh_log "
+                    "(service, status, message, rows, ran_at, duration_ms) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        service,
+                        status,
+                        (message or "")[:_MAX_MESSAGE_LENGTH] or None,
+                        rows,
+                        _now(),
+                        duration_ms,
+                    ),
+                )
+                conn.commit()
+            finally:
+                conn.close()
     except sqlite3.Error:
         logger.exception("refresh_log_write_failed", service=service)
 

@@ -188,3 +188,22 @@ def test_an_answer_with_no_usable_entity_keeps_the_old_ones(
     ((status, message),) = _rows(tmp_db_path, "SELECT status, message FROM refresh_log")
     assert status == "error"
     assert "No usable entity" in message
+
+
+def test_the_record_is_written_under_the_write_lock(
+    portal_env: dict[str, str], tmp_db_path: Path
+) -> None:
+    """A log row is a write like any other, and there is one writer at a time."""
+    del portal_env
+    held: list[bool] = []
+    real = scheduler.connect_sync
+
+    def spy(path: str) -> sqlite3.Connection:
+        held.append(scheduler._WRITE_LOCK.locked())  # noqa: SLF001
+        return real(path)
+
+    with patch("app.scheduler.connect_sync", side_effect=spy):
+        _refresh_entities("not a list")  # fails, so only the record is written
+
+    assert held == [True]
+    assert [row[1] for row in _log(tmp_db_path)] == ["error"]
