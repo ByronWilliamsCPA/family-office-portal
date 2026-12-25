@@ -77,6 +77,9 @@ below earlier answers; without JavaScript it returns the Home page with the
 answer. Earlier answers live only in the page; nothing is stored. Roles the
 flag does not allow get 404 from the route and no panel.
 
+> Amendment 2026-12-25: pages are sent with `Cache-Control: private, no-store`
+> (ADR-005), so earlier answers do not come back after leaving Home.
+
 ### The prompt
 
 The system prompt is the instructions file followed by exactly two sections,

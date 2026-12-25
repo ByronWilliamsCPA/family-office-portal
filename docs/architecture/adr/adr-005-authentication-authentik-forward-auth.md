@@ -6,6 +6,7 @@
 > **Amended**: 2026-09-29 (HS256 forward-auth token; see "Amendment 2026-09-29" below)
 > **Amended**: 2026-10-05 (balance intake key; see "Amendment 2026-10-05" below)
 > **Amended**: 2026-11-04 (balance intake path; see "Amendment 2026-11-04" below)
+> **Amended**: 2026-12-25 (shared tablet and expired sessions; see "Amendment 2026-12-25" below)
 
 ## TL;DR
 
@@ -620,3 +621,55 @@ collector stack definition (not verified against a running system):
    session (forward auth), and no other route forwards that path to the portal.
 4. Which containers are attached to the proxy network that Traefik and the
    portal share (the `#ASSUME` above).
+
+## Amendment 2026-12-25: shared tablet and expired sessions
+
+> **Status**: Accepted
+> **Amends**: the refusal body in decision item 5 and under "Trade-offs", and
+> records what the portal itself does for contract item 11.
+
+### Why
+
+The tablet is shared and sign-in sessions end. The browser kept copies of
+pages and showed them on Back, to a signed-out person or to a Viewer after an
+Admin. A form post after expiry could not follow the redirect to the sign-in
+page. A refused request showed only the words "Access denied".
+
+### Decision
+
+1. **Refusals.** Every refusal is still a 403 and still fails closed. The body
+   is one small self-contained HTML page with the same words for every reason:
+   the page could not be opened, the person may need to sign in again, and a
+   link to the home page. It names no failed check, token or person. Machine
+   callers get the same body.
+2. **Nothing kept by the browser.** Every response outside `/static/` carries
+   `Cache-Control: private, no-store` unless the route set its own. htmx keeps
+   no history cache, so Back asks the portal again for whoever is signed in
+   now. A live document search puts its words and view in the page address,
+   replacing it and never adding a history step, so the search survives that
+   reload.
+3. **Sign-in address.** `form-action` lists the portal and the scheme, host and
+   port of `AUTHENTIK_ISSUER`. A value that is not a plain web address is left
+   out with one warning.
+4. **Scripts.** `script-src 'self' 'unsafe-eval'`: only the portal's own script
+   files run. `'unsafe-eval'` stays for the htmx `hx-on` attributes, so this
+   does not stop injected htmx attributes; escaping remains the main defence.
+5. **Request log.** Query strings are cut from uvicorn's request lines, because
+   they hold what a person searched for.
+
+### Trade-offs
+
+- Question panel answers no longer come back with Back (ADR-009).
+- Search words are now part of the page address after a live search, so the
+  tablet's own browser history can hold them, as it already did when the form
+  was submitted with Enter.
+
+### Open verification
+
+- `#ASSUME` the sign-in page is on the same scheme, host and port as
+  `AUTHENTIK_ISSUER`. `#VERIFY` on the deployment: let a session expire and
+  press Enter in the document search.
+- `#ASSUME` the tablet's browser honours `no-store` on Back. `#VERIFY` on the
+  tablet: sign out and press Back.
+- `#VERIFY` that the reverse proxy's own access log, which the portal cannot
+  change, does not keep query strings.
