@@ -3,6 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  {# The tablet is shared. htmx would otherwise keep copies of pages in browser
+     storage and show them on Back to whoever is signed in next; with no
+     history cache, Back asks the portal for the page again. #}
+  <meta name="htmx-config" content='{"historyCacheSize":0,"refreshOnHistoryMiss":true}'>
   <title>{% block title %}Family Office{% endblock %}</title>
   <link rel="stylesheet" href="/static/css/output.css">
 </head>
