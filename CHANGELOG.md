@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Hardened
 
-- Pages are no longer kept by the browser: every response outside `/static/` is `private, no-store`, and htmx keeps no page history, so Back after sign-out or a change of user shows nothing from before
+- Pages are no longer kept by the browser: every response outside `/static/` is `private, no-store`, and htmx keeps no page history, so Back after sign-out or a change of user shows nothing from before. Styles and scripts are kept but checked on each use, so a new release is not shown with old ones
 - The content security policy now allows only the portal's own script files (eval stays allowed for htmx)
 - Search words are cut from the server's request log
 - Start-up stops on a mistyped backend or chat model URL (no host, a stray character, a broken name, an empty port), naming the variable and never the value

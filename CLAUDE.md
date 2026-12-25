@@ -242,7 +242,8 @@ The document routes, not the middleware, hide documents marked confidential
 from Viewers; only Admins see them.
 
 Pages must leave nothing behind on a shared tablet. Every response outside
-`/static/` is `Cache-Control: private, no-store` unless the route sets its own,
+`/static/` is `Cache-Control: private, no-store` unless the route sets its own
+(static files are `no-cache`, so a release reaches the tablet),
 htmx `historyCacheSize` stays 0, and query strings are never logged. A refusal
 is one self-contained 403 page with the same words for every reason. The CSP
 allows only the portal's own script files (eval stays allowed for htmx) and

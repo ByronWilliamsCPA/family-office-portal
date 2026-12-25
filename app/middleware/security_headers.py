@@ -4,9 +4,11 @@
 
 Pages may not be framed or sniffed, and the browser may keep nothing outside
 ``/static/``: the tablet is shared, and a kept page would show balances and
-document names on Back after sign-out. A header a route already set is left
-alone: the document stream sets its own framing rule because the page shows it
-in a frame.
+document names on Back after sign-out. Static files hold nothing private, so the
+browser may keep them but must ask each time whether they changed; otherwise it
+could show a new page with last month's styles or script. A header a route
+already set is left alone: the document stream sets its own framing rule because
+the page shows it in a frame.
 
 Only script files the portal serves may run. ``'unsafe-eval'`` stays because
 htmx evaluates ``hx-on`` attributes, so script tags and ``on...`` attributes
@@ -92,8 +94,8 @@ def sign_in_origin(issuer: str) -> str | None:
 class SecurityHeadersMiddleware:
     """Add the headers in ``SECURITY_HEADERS`` unless the route set them.
 
-    Files under ``/static/`` get every header but the cache rule: they hold
-    nothing private and every page loads them.
+    Files under ``/static/`` get ``Cache-Control: no-cache`` in place of the
+    page rule, so they are kept and revalidated by their ``ETag``.
 
     Args:
         app (ASGIApp): The next ASGI application.
@@ -107,6 +109,7 @@ class SecurityHeadersMiddleware:
         if sign_in is not None:
             headers[_CSP_NAME] += b" " + sign_in.encode("ascii")
         self._headers = tuple(headers.items())
+        self._static_headers = tuple({**headers, _CACHE_CONTROL: b"no-cache"}.items())
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Pass the request on and add headers to the response start.
@@ -119,16 +122,18 @@ class SecurityHeadersMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        static = routed_path(scope).startswith(STATIC_PATH_PREFIX)
+        added = (
+            self._static_headers
+            if routed_path(scope).startswith(STATIC_PATH_PREFIX)
+            else self._headers
+        )
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
                 present = {name.lower() for name, _ in headers}
                 headers.extend(
-                    (name, value)
-                    for name, value in self._headers
-                    if name not in present and not (static and name == _CACHE_CONTROL)
+                    (name, value) for name, value in added if name not in present
                 )
                 message = {**message, "headers": headers}
             await send(message)

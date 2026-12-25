@@ -112,12 +112,18 @@ async def test_a_crashed_page_is_never_stored(
     assert response.headers["cache-control"] == NO_STORE
 
 
-async def test_static_files_may_still_be_cached(anon_client: AsyncClient) -> None:
-    """Scripts and styles hold nothing private, so they are left alone."""
+async def test_static_files_are_kept_but_checked_each_time(
+    anon_client: AsyncClient,
+) -> None:
+    """A new release must reach the tablet; an unchanged file costs no download."""
     async with anon_client as ac:
         response = await ac.get("/static/htmx.min.js")
-    assert response.status_code == 200
-    assert "cache-control" not in response.headers
+        again = await ac.get(
+            "/static/htmx.min.js",
+            headers={"If-None-Match": response.headers["etag"]},
+        )
+    assert response.headers["cache-control"] == "no-cache"
+    assert again.status_code == 304
 
 
 async def test_static_files_are_recognised_under_a_mount_prefix() -> None:
@@ -126,7 +132,7 @@ async def test_static_files_are_recognised_under_a_mount_prefix() -> None:
     static = await _get(app, "/portal/static/x.js", root_path="/portal")
     page = await _get(app, "/portal/finances", root_path="/portal")
     lookalike = await _get(app, "/portal/staticx", root_path="/portal")
-    assert "cache-control" not in static.headers
+    assert static.headers["cache-control"] == "no-cache"
     assert page.headers["cache-control"] == NO_STORE
     assert lookalike.headers["cache-control"] == NO_STORE
 
