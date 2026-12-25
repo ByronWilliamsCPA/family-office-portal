@@ -34,7 +34,7 @@ from app.config import (
 from app.db import init_schema
 from app.errors import install_error_handlers
 from app.middleware import AuthConfigError, AuthentikAuthMiddleware, AuthentikSettings
-from app.middleware.security_headers import SecurityHeadersMiddleware
+from app.middleware.security_headers import SecurityHeadersMiddleware, sign_in_origin
 from app.routes import (
     admin,
     balances,
@@ -162,7 +162,9 @@ app: FastAPI = FastAPI(
 
 app.add_middleware(AuthentikAuthMiddleware, settings=_AUTH_SETTINGS)
 # Added last so it is outermost and also covers the 403 pages auth returns.
-app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(
+    SecurityHeadersMiddleware, sign_in=sign_in_origin(_AUTH_SETTINGS.issuer)
+)
 
 
 install_error_handlers(app)

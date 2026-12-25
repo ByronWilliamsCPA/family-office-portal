@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Response headers for a tablet that several people share.
 
-Covers the cache rule: nothing outside ``/static/`` may be kept by the
-browser.
+Covers the cache rule (nothing outside ``/static/`` may be kept by the
+browser), the script rule, and the sign-in address that a form post may be
+redirected to once a session has expired.
 """
 
 from __future__ import annotations
@@ -14,14 +15,29 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from httpx import ASGITransport, AsyncClient
 from starlette.responses import PlainTextResponse
+from structlog.testing import capture_logs
 
-from app.middleware.security_headers import SecurityHeadersMiddleware
+from app.middleware.security_headers import SecurityHeadersMiddleware, sign_in_origin
+from tests.conftest import TEST_ISSUER
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
     from starlette.types import ASGIApp
 
 NO_STORE = "private, no-store"
+
+
+def _directives(policy: str) -> dict[str, list[str]]:
+    """Split a content security policy into its directives.
+
+    Args:
+        policy (str): Header value.
+
+    Returns:
+        dict[str, list[str]]: Sources by directive name.
+    """
+    parts = [part.split() for part in policy.split(";")]
+    return {words[0]: words[1:] for words in parts}
 
 
 async def _get(app: ASGIApp, path: str, **scope: str) -> Any:  # noqa: ANN401
@@ -120,3 +136,82 @@ async def test_a_cache_rule_set_by_a_route_is_kept() -> None:
     inner = PlainTextResponse("ok", headers={"Cache-Control": "no-cache"})
     response = await _get(SecurityHeadersMiddleware(inner), "/x")
     assert response.headers.get_list("cache-control") == ["no-cache"]
+
+
+# --- Script policy ---------------------------------------------------------
+
+
+async def test_only_the_portals_own_script_files_may_run(client: AsyncClient) -> None:
+    """Script tags with text in them and script files from elsewhere are refused.
+
+    ``'unsafe-eval'`` stays because htmx evaluates ``hx-on`` attributes.
+    """
+    async with client as ac:
+        response = await ac.get("/")
+    policy = _directives(response.headers["content-security-policy"])
+    assert policy["script-src"] == ["'self'", "'unsafe-eval'"]
+
+
+# --- The sign-in address in form-action ------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("issuer", "expected"),
+    [
+        (TEST_ISSUER, "https://auth.test"),
+        ("https://auth.example.com", "https://auth.example.com"),
+        ("https://AUTH.Example.com/x?y=1#z", "https://auth.example.com"),
+        (
+            "https://auth.example.com:9443/application/o/p/",
+            "https://auth.example.com:9443",
+        ),
+        ("http://10.0.0.5:9000/application/o/p/", "http://10.0.0.5:9000"),
+        # Joined at run time so secret scanners do not read a credential.
+        ("https://someone:" + "hidden@auth.example.com/", "https://auth.example.com"),
+    ],
+)
+def test_sign_in_origin_is_scheme_and_host_only(issuer: str, expected: str) -> None:
+    """The path, query and any user name in the issuer are left out."""
+    assert sign_in_origin(issuer) == expected
+
+
+@pytest.mark.parametrize(
+    "issuer",
+    [
+        "authentik",
+        "ftp://auth.example.com/",
+        "https:///application/o/p/",
+        "https://auth.example.com:80a0/",
+        "https://*/",
+        "https://*.example.com/",
+        "https://auth.example.com; script-src */",
+        "https://auth.example.com;script-src/",
+        "https://auth.example.com,evil.example/",
+        "https://auth example.com/",
+        "https://'self'/",
+        "https://[::1]/",
+        "https://auth.example.com\r\nX-Injected: 1/",
+    ],
+)
+def test_an_unusable_issuer_adds_no_origin_and_is_not_quoted(issuer: str) -> None:
+    """A value that could widen or break the policy is dropped with a warning."""
+    with capture_logs() as logs:
+        assert sign_in_origin(issuer) is None
+    assert [entry["log_level"] for entry in logs] == ["warning"]
+    assert logs[0]["variable"] == "AUTHENTIK_ISSUER"
+    assert issuer not in str(logs)
+
+
+async def test_forms_may_be_redirected_to_the_sign_in_page(client: AsyncClient) -> None:
+    """The search form can reach the sign-in page once the session has expired."""
+    async with client as ac:
+        response = await ac.get("/documents")
+    policy = _directives(response.headers["content-security-policy"])
+    assert policy["form-action"] == ["'self'", "https://auth.test"]
+
+
+async def test_without_a_sign_in_origin_forms_stay_on_the_portal() -> None:
+    """No origin means the strict rule, never an open one."""
+    response = await _get(SecurityHeadersMiddleware(PlainTextResponse("ok")), "/x")
+    policy = _directives(response.headers["content-security-policy"])
+    assert policy["form-action"] == ["'self'"]
