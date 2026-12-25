@@ -10,7 +10,6 @@ only the variable name.
 from __future__ import annotations
 
 import re
-from ipaddress import ip_address
 from urllib.parse import urlsplit
 
 import httpx
@@ -24,20 +23,18 @@ _LABEL = re.compile(r"[\w-]{1,63}")
 
 
 def _is_host(host: str) -> bool:
-    """Say whether a host is an IPv6 address or a name with well-formed parts.
+    """Say whether a host the client accepted is one it can also reach out to.
 
     Args:
         host (str): The host as ``urlsplit`` reads it, without brackets.
 
     Returns:
-        bool: False for a space or other stray character, an empty or over-long
-        part (``a..b``, ``.a``), or a colon outside an IPv6 address.
+        bool: False for a space or other stray character, or an empty or
+        over-long part of a name (``a..b``, ``.a``).
     """
+    # Only an IPv6 address holds a colon, and the client has already refused a
+    # malformed one.
     if ":" in host:
-        try:
-            ip_address(host)
-        except ValueError:
-            return False
         return True
     labels = host.removesuffix(".").split(".")
     return all(_LABEL.fullmatch(label) for label in labels)

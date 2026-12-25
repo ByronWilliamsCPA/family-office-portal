@@ -206,6 +206,7 @@ def test_connection_repr_hides_the_key() -> None:
         "http://" + "a" * 64 + ".test",
         "http://xn--:80/",
         "http://http://backend",
+        "http://[zz::1]:8000",
     ],
 )
 def test_malformed_url_is_an_error_that_never_quotes_it(
