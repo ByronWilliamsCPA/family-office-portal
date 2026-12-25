@@ -298,8 +298,20 @@ to the ones above.
   of them was shown and could be taken for the other.
 - A balance question that names a category (cash, investments, retirement,
   alternative investments, digital currency) gets that category's total and no
-  other. One that names an account gets no total. Otherwise the overall total
+  other, except as below. One that names an account gets no total. Otherwise the overall total
   is shown. A category total that leaves out other currencies says so.
+- "Including", "with", "plus", "as well as" or "counting" a category also shows
+  the overall total. A category left out ("not counting", "excluding",
+  "except", "without", "other than" and the like) gets no total of its own,
+  and if no other category is asked for, no total at all, because the overall
+  one counts it.
+- An account or owner name in the question is not read as a category, with or
+  without an ending such as "LLC" or "Trust". A name that is only a category
+  ("Cash") is still read as one, so the category total is shown and the account
+  is listed under it.
+- These are phrase matches, not an understanding of the question. A wording
+  they miss can still get a figure that is correctly labelled but not the one
+  asked for.
 - When search or the model fails, or search has been switched off, the reply
   still shows the figures the question asks for and points at Finances and
   Documents. They come from the question text and the balance table only. A
@@ -315,21 +327,26 @@ to the ones above.
   confidential) is logged as `chat_passages_hidden`, because it is the only
   sign that the index and the cache disagree about document ids.
 - The list is split. "Sources named in the answer" holds the documents the
-  answer names by title and the tax-law passages it names by reference number;
+  answer names by title and the tax-law passages it cites by reference number;
   the rest are under "Other documents that were checked". When none is named
   the one list is "Documents that were checked". This is a text match: a
   source the answer only paraphrases is listed as checked.
+- A tax-law number counts only after "reference" or "tax law", or inside
+  brackets (not for a bare whole number), because family documents number
+  their sections the same way.
 
 ### The text of an answer
 
 Heading marks, paired `**` and `__`, backticks, code fence lines and table
-rule rows are removed. Nothing is rendered; the answer is still plain text.
+rule rows are removed. A line counts as a fence line only when it holds the
+fence and at most a language word. Nothing is rendered; the answer is still
+plain text.
 
 ### When the panel is offered
 
 The panel also shows "not connected" when document search is not configured,
 since every question would be refused. A question posted after search was
-switched off is refunded.
+switched off is refunded, and its reply is shown with or without JavaScript.
 
 ### Leaving the page
 
