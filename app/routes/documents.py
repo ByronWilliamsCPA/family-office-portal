@@ -11,7 +11,7 @@ ADR-007. The folder and search views read the SQLite cache.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import urlencode
 
 import structlog
@@ -32,13 +32,20 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 logger = structlog.get_logger(__name__)
 
 OptionalSearch = Annotated[
-    str | None, Query(max_length=200, description="Optional name search.")
+    str | None,
+    Query(
+        max_length=200,
+        description="Optional words to find in names, categories and owners.",
+    ),
 ]
 LiveSearch = Annotated[
     str,
     Query(
         max_length=200,
-        description="Text to find in names; empty when the box was cleared.",
+        description=(
+            "Words to find in names, categories and owners; empty when the box "
+            "was cleared."
+        ),
     ),
 ]
 
@@ -137,6 +144,29 @@ async def _folders(view: DocumentView, *, admin: bool) -> list[Folder]:
     return _group_by_category(documents)
 
 
+async def _name_matches(query: str, *, admin: bool) -> dict[str, Any]:
+    """Return the name search results and whether the list was cut off.
+
+    Args:
+        query (str): Search text without surrounding space; may be empty.
+        admin (bool): Whether confidential documents may match.
+
+    Returns:
+        dict[str, Any]: ``documents`` (at most ``cache.SEARCH_LIMIT`` rows),
+        ``cut_off`` and ``search_limit`` template values.
+    """
+    rows: list[aiosqlite.Row] = []
+    if query:
+        rows = await cache.search_documents(
+            query, include_confidential=admin, limit=cache.SEARCH_LIMIT + 1
+        )
+    return {
+        "documents": rows[: cache.SEARCH_LIMIT],
+        "cut_off": len(rows) > cache.SEARCH_LIMIT,
+        "search_limit": cache.SEARCH_LIMIT,
+    }
+
+
 @router.get(
     "",
     summary="Document folders",
@@ -156,7 +186,7 @@ async def documents_index(
 
     Args:
         request (Request): Current request.
-        q (OptionalSearch): Optional name search text.
+        q (OptionalSearch): Optional words to search for.
         view (ViewChoice): ``category`` (default) or ``entity``.
 
     Returns:
@@ -164,17 +194,15 @@ async def documents_index(
     """
     admin = include_confidential(request)
     query = (q or "").strip()
-    results = (
-        await cache.search_documents(query, include_confidential=admin) if query else []
-    )
     return render(
         request,
         "pages/documents.html",
         section="documents",
         view=view,
         folders=await _folders(view, admin=admin),
+        owners=await cache.get_entity_names(),
         query=query,
-        documents=results,
+        **(await _name_matches(query, admin=admin)),
         **(await freshness("documents")),
     )
 
@@ -207,6 +235,7 @@ async def documents_folders(
         section="documents",
         view=view,
         folders=await _folders(view, admin=include_confidential(request)),
+        owners=await cache.get_entity_names(),
     )
 
 
@@ -229,7 +258,7 @@ def _page_address(query: str, view: DocumentView) -> str:
 
 @router.get(
     "/search",
-    summary="Search documents by name (HTMX partial)",
+    summary="Search documents by name, category or owner (HTMX partial)",
     response_class=HTMLResponse,
     status_code=status.HTTP_200_OK,
 )
@@ -252,26 +281,20 @@ async def documents_search(
 
     Args:
         request (Request): Current request.
-        q (LiveSearch): Text to find in document names; may be empty.
+        q (LiveSearch): Words to find in names, categories and owners; may be
+            empty.
         view (ViewChoice): Folder view shown under the results.
 
     Returns:
         Response: HTML fragment listing matching documents.
     """
     query = q.strip()
-    results = (
-        await cache.search_documents(
-            query, include_confidential=include_confidential(request)
-        )
-        if query
-        else []
-    )
     response = render(
         request,
         "partials/document_results.html",
         section="documents",
         query=query,
-        documents=results,
+        **(await _name_matches(query, admin=include_confidential(request))),
     )
     response.headers["HX-Replace-Url"] = _page_address(query, view)
     return response

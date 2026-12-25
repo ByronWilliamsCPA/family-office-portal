@@ -1,20 +1,17 @@
 {% from "partials/not_connected.html" import not_connected %}
+{% from "partials/document_row.html" import document_row %}
 {% if not connected.llc_manager %}
   {{ not_connected("Documents") }}
 {% elif query %}
   {% if documents %}
+  {% if cut_off %}<p class="mb-2 text-slate-600">Showing the first {{ search_limit }}. Add another word to narrow the list.</p>{% endif %}
   <ul class="divide-y divide-stone-200 bg-white rounded-xl border border-stone-200">
     {% for doc in documents %}
-    <li class="px-5 py-2 flex justify-between gap-4">
-      <a class="inline-block py-2 text-blue-800 underline" href="{{ doc['id'] | document_url }}">{{ doc['name'] }}</a>
-      <span class="flex items-center gap-4">
-        <span class="text-slate-500">{{ doc['category'] }}</span>
-        <a class="inline-block py-2 text-blue-800 underline" href="{{ doc['id'] | document_url('download') }}">Download</a>
-      </span>
-    </li>
+    {{ document_row(doc, doc['entity_name'], show_category=true) }}
     {% endfor %}
   </ul>
   {% else %}
   <p class="text-slate-600">No documents match "{{ query }}".</p>
+  <p class="text-slate-600">Try one word, or look in the folders below.</p>
   {% endif %}
 {% endif %}

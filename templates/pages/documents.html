@@ -18,7 +18,7 @@
      hx-on::response-error="document.getElementById('documents-problem').hidden = false; document.getElementById('search-results').replaceChildren()"
      hx-on::send-error="document.getElementById('documents-problem').hidden = false; document.getElementById('search-results').replaceChildren()">
 <form id="document-search-form" action="/documents" method="get" class="my-6" role="search">
-  <label for="document-search" class="block mb-2">Find a document by name</label>
+  <label for="document-search" class="block mb-2">Find a document by name, folder or owner</label>
   <input id="document-search" name="q" type="search" maxlength="200" value="{{ query or '' }}"
          class="w-full rounded-lg border border-stone-300 px-4 py-3"
          hx-get="/documents/search" hx-include="[name='view']"
