@@ -57,6 +57,18 @@ ViewChoice = Annotated[
     Query(description="Group folders by category (default) or by entity."),
 ]
 
+# The plan's categories, in the plan's order (tech-spec, documents table). Every
+# one has a folder even when empty, so the folders never move about.
+CATEGORY_FOLDERS: tuple[str, ...] = (
+    "Estate Planning",
+    "LLCs",
+    "Trusts",
+    "Tax Returns",
+    "Insurance",
+    "Personal records",
+    "Other",
+)
+
 # Folder title for documents whose entity is missing, not cached, or has a
 # blank name. An entity id is never shown as a title.
 NO_ENTITY = "No entity on file"
@@ -79,10 +91,25 @@ class Folder:
 
 
 def _group_by_category(documents: list[aiosqlite.Row]) -> list[Folder]:
-    groups: dict[str, list[aiosqlite.Row]] = {}
+    """Group visible documents into the plan's category folders.
+
+    Args:
+        documents (list[aiosqlite.Row]): Documents the caller may see.
+
+    Returns:
+        list[Folder]: Every ``CATEGORY_FOLDERS`` folder in order, empty ones
+        included, then a folder for any other stored category so no document
+        drops off the page. No folders at all when there are no documents.
+    """
+    if not documents:
+        return []
+    groups: dict[str, list[aiosqlite.Row]] = {title: [] for title in CATEGORY_FOLDERS}
     for doc in documents:
         groups.setdefault(str(doc["category"]), []).append(doc)
-    return [Folder(title, None, docs) for title, docs in sorted(groups.items())]
+    others = sorted(set(groups).difference(CATEGORY_FOLDERS))
+    return [
+        Folder(title, None, groups[title]) for title in (*CATEGORY_FOLDERS, *others)
+    ]
 
 
 def _group_by_entity(

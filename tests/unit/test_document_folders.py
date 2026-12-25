@@ -7,6 +7,8 @@ Every name, id and title here is made up. The rules under test:
 * ``/documents`` shows category folders by default and entity folders with
   ``?view=entity``; ``/documents/folders`` returns the same folders as an HTMX
   fragment.
+* The seven categories of the plan always show, in order, with jump links
+  above them; an empty one says so.
 * An entity folder is named after the cached entity, never its id. A document
   with no entity, or an entity that is not cached or has a blank name, goes in
   one "No entity on file" folder, listed last.
@@ -26,12 +28,27 @@ from urllib.parse import quote
 
 import pytest
 
+from app.routes.documents import CATEGORY_FOLDERS
+from app.scheduler import DOCUMENT_CATEGORIES
+
 if TYPE_CHECKING:
     from pathlib import Path
 
     from httpx import AsyncClient
 
 NO_ENTITY = "No entity on file"
+
+# The plan's categories, in the plan's order (docs/planning/tech-spec.md).
+SEVEN = [
+    "Estate Planning",
+    "LLCs",
+    "Trusts",
+    "Tax Returns",
+    "Insurance",
+    "Personal records",
+    "Other",
+]
+EMPTY_FOLDER = "No documents here yet."
 
 # Rows of id, name, category, entity id and confidential flag.
 DOCS = [
@@ -87,9 +104,11 @@ def _headings(html: str) -> list[str]:
 
 def _folder(html: str, heading: str) -> str:
     """Return the HTML of one folder section, from its heading to its end."""
-    start = html.index(heading)
-    end = html.find("</section>", start)
-    return html[start:end]
+    # Matched inside an ``<h2>``: the jump links above repeat the folder names.
+    found = re.search(rf"<h2[^>]*>(?:<[^>]+>)*{re.escape(heading)}<", html)
+    assert found, f"no folder headed {heading!r}"
+    end = html.find("</section>", found.start())
+    return html[found.start() : end]
 
 
 # --------------------------------------------------------------------------- #
@@ -100,18 +119,12 @@ def _folder(html: str, heading: str) -> str:
 async def test_default_view_is_category_folders(
     client: AsyncClient, viewer_headers: dict[str, str], tmp_db_path: Path
 ) -> None:
-    """Without ``view`` the page lists category folders, as before."""
+    """Without ``view`` the page lists the plan's folders, then any others."""
     _seed(tmp_db_path)
     async with client as ac:
         response = await ac.get("/documents", headers=viewer_headers)
     assert response.status_code == 200
-    assert _headings(response.text) == [
-        "Filings",
-        "LLCs",
-        "Leases",
-        "Receipts",
-        "Trusts",
-    ]
+    assert _headings(response.text) == [*SEVEN, "Filings", "Leases", "Receipts"]
     assert "Alder Holdings LLC" not in _headings(response.text)
 
 
@@ -431,6 +444,107 @@ async def test_search_partial_still_works(
     assert response.status_code == 200
     assert "Trust Deed.pdf" in response.text
     assert "<html" not in response.text
+
+
+# --------------------------------------------------------------------------- #
+# The seven folders and the jump links above them
+# --------------------------------------------------------------------------- #
+
+
+def _jumps(html: str) -> list[tuple[str, str]]:
+    """Return ``(target id, text)`` of each jump link, in page order."""
+    found = re.findall(r'<a[^>]*href="#(folder-\d+)"[^>]*>(.*?)</a>', html, re.DOTALL)
+    return [(target, " ".join(text.split())) for target, text in found]
+
+
+@pytest.mark.parametrize("path", ["/documents", "/documents/folders"])
+async def test_all_seven_folders_show_in_the_plan_order(
+    client: AsyncClient,
+    viewer_headers: dict[str, str],
+    tmp_db_path: Path,
+    path: str,
+) -> None:
+    """One document still leaves every folder in its place."""
+    _seed(tmp_db_path, [("doc-b1", "Trust Deed.pdf", "Trusts", None, 0)])
+    async with client as ac:
+        response = await ac.get(path, headers=viewer_headers)
+    assert _headings(response.text) == SEVEN
+    assert "Trust Deed.pdf" in _folder(response.text, "Trusts")
+    assert EMPTY_FOLDER not in _folder(response.text, "Trusts")
+    for title in SEVEN:
+        if title != "Trusts":
+            assert EMPTY_FOLDER in _folder(response.text, title)
+
+
+async def test_viewer_cannot_tell_a_hidden_folder_from_an_empty_one(
+    client: AsyncClient, viewer_headers: dict[str, str], tmp_db_path: Path
+) -> None:
+    """A category holding only confidential documents reads as empty."""
+    visible = ("doc-b1", "Trust Deed.pdf", "Trusts", None, 0)
+    sealed = ("doc-s1", "Sealed Memo.pdf", "Insurance", "ent-cedar", 1)
+    _seed(tmp_db_path, [visible])
+    async with client as ac:
+        empty = await ac.get("/documents/folders", headers=viewer_headers)
+        with sqlite3.connect(tmp_db_path) as conn:
+            conn.execute(
+                "INSERT INTO documents (id, name, category, entity_id, "
+                "is_confidential, fetched_at) VALUES (?, ?, ?, ?, ?, '2026-01-01')",
+                sealed,
+            )
+            conn.commit()
+        hidden = await ac.get("/documents/folders", headers=viewer_headers)
+    assert hidden.text == empty.text
+
+
+async def test_jump_links_reach_every_folder_and_count_what_is_shown(
+    client: AsyncClient,
+    viewer_headers: dict[str, str],
+    admin_headers: dict[str, str],
+    tmp_db_path: Path,
+) -> None:
+    """Each link points at its folder; a Viewer's count skips hidden files."""
+    _seed(tmp_db_path)
+    async with client as ac:
+        viewer = await ac.get("/documents", headers=viewer_headers)
+        admin = await ac.get("/documents", headers=admin_headers)
+    links = _jumps(viewer.text)
+    assert [text.rsplit(" (", 1)[0] for _, text in links] == _headings(viewer.text)
+    ids = re.findall(r'<h2 id="(folder-\d+)"', viewer.text)
+    assert [target for target, _ in links] == ids
+    assert dict(links)["folder-2"] == "LLCs (1)"
+    assert dict(_jumps(admin.text))["folder-2"] == "LLCs (2)"
+    assert dict(links)["folder-1"] == "Estate Planning (0)"
+    assert 'aria-label="Jump to a folder"' in viewer.text
+
+
+async def test_entity_view_has_no_jump_links(
+    client: AsyncClient, viewer_headers: dict[str, str], tmp_db_path: Path
+) -> None:
+    """Jump links belong to the category folders."""
+    _seed(tmp_db_path)
+    async with client as ac:
+        response = await ac.get("/documents?view=entity", headers=viewer_headers)
+    assert _jumps(response.text) == []
+    assert EMPTY_FOLDER not in response.text
+
+
+async def test_category_rows_name_the_owner(
+    client: AsyncClient, viewer_headers: dict[str, str], tmp_db_path: Path
+) -> None:
+    """Same-named files in one folder can be told apart."""
+    _seed(tmp_db_path)
+    async with client as ac:
+        response = await ac.get("/documents", headers=viewer_headers)
+    llcs = _folder(response.text, "LLCs")
+    assert "Alder Holdings LLC" in llcs
+    assert "Cedar Rentals LLC" not in llcs  # its only LLCs file is confidential
+    assert "ent-gone" not in response.text
+
+
+def test_the_page_lists_every_category_the_refresh_stores() -> None:
+    """A category added to the refresh needs a place on the page."""
+    assert sorted(CATEGORY_FOLDERS) == sorted(DOCUMENT_CATEGORIES)
+    assert list(CATEGORY_FOLDERS) == SEVEN
 
 
 # --------------------------------------------------------------------------- #
