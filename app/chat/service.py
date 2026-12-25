@@ -31,7 +31,6 @@ tests/integration/test_chat_route.py::test_viewer_never_sees_a_passage_the_cache
 
 from __future__ import annotations
 
-import re
 import sqlite3
 import time
 from dataclasses import dataclass, field
@@ -72,9 +71,6 @@ logger = structlog.get_logger(__name__)
 MAX_QUESTION_CHARS = 1000
 CHAT_COLLECTIONS = ("family-docs", "tax-law")
 SEARCH_TOP_K = 8
-_BALANCE_WORDS = re.compile(
-    r"\b(balances?|totals?|worth|how much|value|cash)\b", re.IGNORECASE
-)
 
 MSG_EMPTY = "Please type a question."
 MSG_TOO_LONG = f"Please keep your question under {MAX_QUESTION_CHARS} characters."
@@ -98,7 +94,7 @@ class ChatOutcome:
         paragraphs (tuple[str, ...]): Answer text, plain.
         citations (tuple[Citation, ...]): Sources searched for the answer.
         balances (tuple[AccountBalance, ...]): Account figures from the table.
-        total (BalanceTotal | None): The overall total, when relevant.
+        totals (tuple[BalanceTotal, ...]): Totals that answer the question.
         notice (str | None): A plain note shown with the answer, for example
             that it was cut short.
         error (str | None): A plain error sentence instead of an answer.
@@ -108,7 +104,7 @@ class ChatOutcome:
     paragraphs: tuple[str, ...] = ()
     citations: tuple[Citation, ...] = ()
     balances: tuple[AccountBalance, ...] = ()
-    total: BalanceTotal | None = None
+    totals: tuple[BalanceTotal, ...] = ()
     notice: str | None = None
     error: str | None = None
 
@@ -455,12 +451,11 @@ def _outcome(
     table: BalanceTable,
     results: tuple[SearchResult, ...],
 ) -> ChatOutcome:
-    wants_total = bool(_BALANCE_WORDS.search(text))
     return ChatOutcome(
         question=text,
         paragraphs=answer_paragraphs(answer.text),
         citations=citations(results),
         balances=table.accounts_named_in(text, answer.text),
-        total=table.overall_total() if wants_total else None,
+        totals=table.totals_for(text),
         notice=MSG_CUT_SHORT if answer.truncated else None,
     )

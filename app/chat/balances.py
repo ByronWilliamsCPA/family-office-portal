@@ -24,7 +24,7 @@ tests/unit/test_chat_balances.py checks cents to dollars and the totals.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -39,6 +39,28 @@ if TYPE_CHECKING:
 USD = "USD"
 OVERALL_LABEL = "All US dollar accounts"
 _WORD = re.compile(r"[a-z0-9]+")
+# A simple keyword match, not an intent check (ADR-009).
+_BALANCE_WORDS = re.compile(
+    r"\b(balances?|totals?|worth|how much|value|cash)\b", re.IGNORECASE
+)
+# For each intake category: what the page calls its total, and the words in a
+# question that ask for it. Alternatives comes first and takes its words out,
+# so "alternative investments" does not also ask for Investments.
+_CATEGORY_ASKED: tuple[tuple[str, str, re.Pattern[str]], ...] = (
+    (
+        "Alternatives",
+        "Alternative investment accounts",
+        re.compile(r"\balternatives?( investments?)?\b"),
+    ),
+    ("Cash", "Cash accounts", re.compile(r"\bcash\b")),
+    ("Investments", "Investment accounts", re.compile(r"\b(investments?|invested)\b")),
+    ("Retirement", "Retirement accounts", re.compile(r"\bretirement\b")),
+    (
+        "Digital currency",
+        "Digital currency accounts",
+        re.compile(r"\b(digital currenc(y|ies)|crypto(currency|currencies)?)\b"),
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -70,11 +92,14 @@ class BalanceTotal:
         label (str): What the total covers, for example "All US dollar accounts".
         amount (Decimal): Total in US dollars.
         as_of (str): Date of the oldest value counted in the total.
+        category (str | None): The category it adds up; None for the overall
+            total.
     """
 
     label: str
     amount: Decimal
     as_of: str
+    category: str | None = None
 
 
 @dataclass(frozen=True)
@@ -104,6 +129,59 @@ class BalanceTable:
             BalanceTotal | None: The overall total, or None.
         """
         return self.totals[0] if self.totals else None
+
+    def totals_for(self, question: str) -> tuple[BalanceTotal, ...]:
+        """Return the totals that answer a balance question.
+
+        A question that names a kind of account ("cash", "retirement") gets
+        that category's total, or nothing when there is none, never a
+        different total. A question that names an account gets no total. Any
+        other balance question gets the overall total.
+
+        Args:
+            question (str): The question as asked.
+
+        Returns:
+            tuple[BalanceTotal, ...]: Totals to show, possibly none.
+        """
+        if not _BALANCE_WORDS.search(question):
+            return ()
+        asked = self._categories_asked(question)
+        if asked:
+            return tuple(
+                replace(total, label=self._category_label(asked[total.category]))
+                if total.category is not None
+                else total
+                for total in self.totals
+                if total.category in asked
+            )
+        if self.accounts_named_in(question):
+            return ()
+        overall = self.overall_total()
+        return () if overall is None else (overall,)
+
+    def _categories_asked(self, question: str) -> dict[str | None, tuple[str, str]]:
+        # An account or owner name such as "Maple Investments LLC" is not a
+        # request for that category, so names are taken out first.
+        text = word_run(question)
+        names = [a.name for a in self.accounts]
+        names.extend(a.entity for a in self.accounts if a.entity)
+        for name in sorted((word_run(n).strip() for n in names), key=len, reverse=True):
+            if name:
+                text = text.replace(f" {name} ", " | ")
+        asked: dict[str | None, tuple[str, str]] = {}
+        for category, label, words in _CATEGORY_ASKED:
+            text, found = words.subn("|", text)
+            if found:
+                asked[category] = (category, label)
+        return asked
+
+    def _category_label(self, asked: tuple[str, str]) -> str:
+        category, label = asked
+        left_out = any(
+            a.category == category and a.currency != USD for a in self.accounts
+        )
+        return f"{label} in US dollars" if left_out else label
 
     def accounts_named_in(self, *texts: str) -> tuple[AccountBalance, ...]:
         """Return the accounts whose full name appears in any of the texts.
@@ -153,7 +231,7 @@ def names_in(names: Iterable[str], *texts: str) -> set[str]:
     Returns:
         set[str]: The names found.
     """
-    haystacks = [word_run(text) for text in texts]
+    haystacks: list[str] = [word_run(text) for text in texts]
     found: set[str] = set()
     # dict.fromkeys keeps table order for names of equal length.
     for name in sorted(dict.fromkeys(names), key=len, reverse=True):
@@ -216,6 +294,7 @@ async def _daily_totals(conn: aiosqlite.Connection) -> tuple[BalanceTotal, ...]:
             label=f"Category {r['category']}",
             amount=from_cents(int(r["cents"])),
             as_of=str(r["oldest"]),
+            category=str(r["category"]),
         )
         for r in rows
     ]
@@ -239,6 +318,7 @@ def _totals_from_accounts(
             label=f"Category {name}",
             amount=sum((a.amount for a in usd if a.category == name), Decimal(0)),
             as_of=min(a.as_of for a in usd if a.category == name),
+            category=name,
         )
         for name in categories
     ]

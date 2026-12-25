@@ -16,13 +16,13 @@
   {% if outcome.notice %}
   <p class="mt-2 text-amber-800">{{ outcome.notice }}</p>
   {% endif %}
-  {% if outcome.total or outcome.balances %}
+  {% if outcome.totals or outcome.balances %}
   <div class="mt-4 rounded-lg bg-stone-50 border border-stone-200 p-4">
     <h3 class="font-semibold">Balances from the portal's records</h3>
     <ul class="mt-2 space-y-1">
-      {% if outcome.total %}
-      <li>{{ outcome.total.label }}: {{ outcome.total.amount | amount }}, as of {{ outcome.total.as_of | friendly_date }}</li>
-      {% endif %}
+      {% for total in outcome.totals %}
+      <li>{{ total.label }}: {{ total.amount | amount }}, as of {{ total.as_of | friendly_date }}</li>
+      {% endfor %}
       {% for account in outcome.balances %}
       <li>{{ account.name }}{% if account.entity %} ({{ account.entity }}){% endif %}: {{ account.amount | amount(account.currency) }}, as of {{ account.as_of | friendly_date }}</li>
       {% endfor %}

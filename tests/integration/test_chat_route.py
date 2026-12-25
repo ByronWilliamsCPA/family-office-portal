@@ -451,7 +451,8 @@ async def test_seeded_document_cannot_change_the_rendered_balance(
         "Harbor Brokerage (Maple Holdings LLC): $1,234,567.89, as of "
         "September 30, 2026" in text
     )
-    assert "All US dollar accounts: $1,237,067.89, as of September 30, 2026" in text
+    # A named account is the answer; no larger total sits above it.
+    assert "All US dollar accounts" not in text
     system = model.bodies()[0]["messages"][0]["content"]
     assert system.count("## BALANCE TABLE") == 1
 
@@ -994,6 +995,18 @@ async def test_two_accounts_with_one_name_are_both_shown_with_their_owner(
     text = await _ask(client, "How much is in the Oak Family Trust Checking account?")
     assert "Checking (Maple Holdings LLC): $1,000.00" in text
     assert "Checking (Oak Family Trust): $250,000.00" in text
+
+
+@pytest.mark.usefixtures("chat_env", "searcher")
+async def test_a_cash_question_shows_the_cash_total_not_all_accounts(
+    client: AsyncClient, model: FakeModel, tmp_db_path: Path
+) -> None:
+    """The box must not answer "how much cash" with every account added up."""
+    del model
+    seed_balances(tmp_db_path)
+    text = await _ask(client, "How much cash do we have?")
+    assert "Cash accounts: $2,500.00, as of October 1, 2026" in text
+    assert "All US dollar accounts" not in text
 
 
 # --------------------------------------------------------------------------- #
