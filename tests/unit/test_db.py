@@ -180,6 +180,15 @@ async def test_async_connection_round_trip_select(configured_db: Path) -> None:
     assert row[0] == 1
 
 
+# Takes a freshly built database back to before version 4, so the tests below
+# can stand it up as an older one.
+_UNDO_MIGRATION_FOUR = (
+    "ALTER TABLE refresh_log DROP COLUMN duration_ms;"
+    "DROP TABLE dataset_refresh;"
+    "DROP TABLE stale_warnings;"
+)
+
+
 def test_migrations_add_currency_and_set_version(tmp_db_path: Path) -> None:
     """Migrations run once, add ``currency``, and record the schema version.
 
@@ -206,6 +215,7 @@ def test_migration_two_adds_reconciled_through_to_an_older_database(
         conn.executescript(
             "ALTER TABLE account_balances DROP COLUMN reconciled_through;"
             "ALTER TABLE entities DROP COLUMN compliance_status;"
+            f"{_UNDO_MIGRATION_FOUR}"
             "PRAGMA user_version = 1;"
         )
         conn.execute(
@@ -238,6 +248,7 @@ def test_migration_three_adds_compliance_status_to_an_older_database(
     with sqlite3.connect(tmp_db_path) as conn:
         conn.executescript(
             "ALTER TABLE entities DROP COLUMN compliance_status;"
+            f"{_UNDO_MIGRATION_FOUR}"
             "PRAGMA user_version = 2;"
         )
         conn.execute(

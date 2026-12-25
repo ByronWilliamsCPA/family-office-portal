@@ -178,6 +178,23 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         ALTER TABLE entities ADD COLUMN compliance_status TEXT;
         """,
     ),
+    (
+        4,
+        # How long each run took; when each fetched dataset was last brought
+        # up to date (a refresh can rightly store no rows, so the rows cannot
+        # say); and when each stale-data warning was last logged.
+        """
+        ALTER TABLE refresh_log ADD COLUMN duration_ms INTEGER;
+        CREATE TABLE dataset_refresh (
+            dataset       TEXT PRIMARY KEY,
+            refreshed_at  TEXT NOT NULL
+        );
+        CREATE TABLE stale_warnings (
+            subject    TEXT PRIMARY KEY,
+            warned_at  TEXT NOT NULL
+        );
+        """,
+    ),
 )
 
 
