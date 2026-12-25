@@ -200,6 +200,12 @@ def test_connection_repr_hides_the_key() -> None:
         "http:///no-host",
         "http://backend\n.test",
         "ftp://someone:" + _PRIVATE + "@backend.test",
+        "http://back end:8000",
+        "http://backend..test:8000",
+        "http://.backend:8000",
+        "http://" + "a" * 64 + ".test",
+        "http://xn--:80/",
+        "http://http://backend",
     ],
 )
 def test_malformed_url_is_an_error_that_never_quotes_it(
@@ -225,6 +231,10 @@ def test_malformed_url_is_an_error_that_never_quotes_it(
         "https://backend.test/api/",
         "http://llc_manager:8000",
         "  HTTP://10.0.0.5  ",
+        "http://[fd00::1]:8000",
+        "http://backend.test./api",
+        "http://host.docker.internal:8000",
+        "http://b\u00fccher.test",
     ],
 )
 def test_ordinary_urls_pass(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
