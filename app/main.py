@@ -19,8 +19,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
-from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.staticfiles import StaticFiles
 
 from app import __version__
@@ -33,6 +31,7 @@ from app.config import (
     load_settings,
 )
 from app.db import init_schema
+from app.errors import install_error_handlers
 from app.middleware import AuthConfigError, AuthentikAuthMiddleware, AuthentikSettings
 from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.routes import (
@@ -47,13 +46,9 @@ from app.routes import (
     portfolio,
 )
 from app.scheduler import build_scheduler, clear_shutdown, request_shutdown
-from app.templating import render
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
-
-    from starlette.requests import Request
-    from starlette.responses import Response
 
 _REQUIRED_ENV_VARS = (
     "AUTHENTIK_JWT_SECRET",
@@ -165,27 +160,7 @@ app.add_middleware(AuthentikAuthMiddleware, settings=_AUTH_SETTINGS)
 app.add_middleware(SecurityHeadersMiddleware)
 
 
-@app.exception_handler(StarletteHTTPException)
-async def http_error_page(request: Request, exc: StarletteHTTPException) -> Response:
-    """Show plain-English pages to people and JSON to admin and API callers.
-
-    Args:
-        request (Request): Current request.
-        exc (StarletteHTTPException): The raised HTTP error.
-
-    Returns:
-        Response: HTML for page routes, JSON for ``/admin``, ``/health`` and
-        ``/api/``.
-    """
-    path = request.url.path
-    if path.startswith(("/admin", "/health", "/api/")):
-        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
-    if exc.status_code == 404:  # noqa: PLR2004  # HTTP status
-        return render(request, "pages/not_found.html", section="", status_code=404)
-    return PlainTextResponse(
-        "This is not available right now. Please try again later.",
-        status_code=exc.status_code,
-    )
+install_error_handlers(app)
 
 
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"

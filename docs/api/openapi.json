@@ -381,6 +381,9 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "description": "Cross-site post"
+          },
           "422": {
             "description": "Validation error"
           }
@@ -585,7 +588,7 @@
     },
     "/chat/ask": {
       "post": {
-        "description": "Answer one question with citations and balances from the table.\n\nAuthentication: Admin, or Viewer when ``CHAT_ENABLED_FOR`` is ``all``.\n\nArgs:\n    request (Request): Current request; the form carries ``question`` and\n        an optional ``image``.\n\nReturns:\n    Response: The answer fragment for HTMX, else the Home page.\n\nRaises:\n    HTTPException: 404 when chat is not enabled for the caller's role,\n        403 for a cross-site post, 413 when the body is over\n        ``MAX_BODY_BYTES``.",
+        "description": "Answer one question with citations and balances from the table.\n\nAuthentication: Admin, or Viewer when ``CHAT_ENABLED_FOR`` is ``all``.\n\nArgs:\n    request (Request): Current request; the form carries ``question`` and\n        an optional ``image``.\n\nReturns:\n    Response: The answer fragment for HTMX, else the Home page.\n\nRaises:\n    HTTPException: 404 when chat is not enabled for the caller's role,\n        403 for a cross-site post, 413 when the body is over\n        ``MAX_BODY_BYTES``. A question turned away by the per-user limit\n        is returned as a 429 response, not raised.",
         "operationId": "ask_chat_ask_post",
         "responses": {
           "200": {
@@ -606,6 +609,9 @@
           },
           "413": {
             "description": "Request body too large"
+          },
+          "429": {
+            "description": "Too many questions, or one still being answered"
           }
         },
         "summary": "Ask a question (HTMX partial, or the Home page without HTMX)",
@@ -735,18 +741,18 @@
     },
     "/documents/search": {
       "get": {
-        "description": "Return the search results fragment used by the Documents page.\n\nWhen the document service is not connected the fragment says so, as the\nfull page does, instead of listing links that could only answer 503.\n\nArgs:\n    request (Request): Current request.\n    q (RequiredSearch): Text to find in document names.\n\nReturns:\n    Response: HTML fragment listing matching documents.",
+        "description": "Return the search results fragment used by the Documents page.\n\nAn empty search returns an empty fragment, so clearing the box clears the\nold results instead of leaving them on the page.\n\nWhen the document service is not connected the fragment says so, as the\nfull page does, instead of listing links that could only answer 503.\n\nArgs:\n    request (Request): Current request.\n    q (LiveSearch): Text to find in document names; may be empty.\n\nReturns:\n    Response: HTML fragment listing matching documents.",
         "operationId": "documents_search_documents_search_get",
         "parameters": [
           {
-            "description": "Text to find in names.",
+            "description": "Text to find in names; empty when the box was cleared.",
             "in": "query",
             "name": "q",
-            "required": true,
+            "required": false,
             "schema": {
-              "description": "Text to find in names.",
+              "default": "",
+              "description": "Text to find in names; empty when the box was cleared.",
               "maxLength": 200,
-              "minLength": 1,
               "title": "Q",
               "type": "string"
             }
@@ -990,7 +996,7 @@
     },
     "/portfolio": {
       "get": {
-        "description": "Render cached holdings from pp-security-master.\n\nAuthentication: Viewer or Admin (ADR-005).\n\nArgs:\n    request (Request): Current request.\n\nReturns:\n    Response: Rendered portfolio page.",
+        "description": "Render investment-type accounts, plus holdings when pp-security is connected.\n\nThe account list comes from the cached balance feed and needs no backend.\nThe per-security table is shown by the template only when the\npp-security-master backend is connected and holdings are cached. Reads\nSQLite only.\n\nAuthentication: Viewer or Admin (ADR-005).\n\nArgs:\n    request (Request): Current request.\n\nReturns:\n    Response: Rendered portfolio page.",
         "operationId": "portfolio_portfolio_get",
         "responses": {
           "200": {
@@ -1004,7 +1010,7 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Holdings",
+        "summary": "Accounts and holdings",
         "tags": [
           "portfolio"
         ]

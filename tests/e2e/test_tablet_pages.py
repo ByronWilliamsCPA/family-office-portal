@@ -423,6 +423,50 @@ def test_typing_a_search_does_not_trap_the_back_button(
     expect(cp.page.locator("h1")).to_have_text("Welcome")
 
 
+def test_clearing_the_search_box_clears_the_results(
+    open_page: Callable[..., ConsolePage], portal: PortalServer
+) -> None:
+    """Emptying the box removes the old results instead of leaving them."""
+    cp = open_page()
+    cp.page.goto(f"{portal.base_url}/documents")
+    box = cp.page.get_by_label("Find a document by name")
+    results = cp.page.locator("#search-results")
+    box.press_sequentially("Policy")
+    expect(results).to_contain_text("Example Insurance Policy.pdf")
+    box.fill("")
+    expect(results).to_have_text("")
+    expect(cp.page.locator("#documents-problem")).to_be_hidden()
+
+
+def test_a_failed_search_says_so(
+    open_page: Callable[..., ConsolePage], portal: PortalServer
+) -> None:
+    """A search that cannot reach the portal shows a sentence and a link.
+
+    A sign-in that ran out looks the same to the page: the sign-in service
+    answers the background request with a redirect the browser will not follow.
+    The next search that works hides the sentence again.
+    """
+    cp = open_page()
+    cp.page.goto(f"{portal.base_url}/documents")
+    problem = cp.page.locator("#documents-problem")
+    box = cp.page.get_by_label("Find a document by name")
+    expect(problem).to_be_hidden()
+    results = cp.page.locator("#search-results")
+    box.fill("Policy")
+    expect(results).to_contain_text("Example Insurance Policy.pdf")
+    cp.page.route("**/documents/search**", lambda route: route.abort())
+    box.fill("Trust")
+    expect(problem).to_be_visible()
+    expect(results).to_have_text("")
+    expect(problem.get_by_role("link")).to_have_attribute("href", "/documents")
+    cp.page.unroute("**/documents/search**")
+    box.fill("Agreement")
+    expect(results).to_contain_text("Example Operating Agreement.pdf")
+    expect(problem).to_be_hidden()
+    cp.errors.clear()  # the aborted request is the point of this test
+
+
 def test_search_form_works_with_javascript_off(
     open_page: Callable[..., ConsolePage], portal: PortalServer
 ) -> None:

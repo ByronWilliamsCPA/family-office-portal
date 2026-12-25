@@ -415,7 +415,7 @@ async def test_transport_failures_map_to_gateway_errors(
     error: httpx.HTTPError,
     portal_status: int,
 ) -> None:
-    """Timeouts are 504 and other transport failures 502, as plain text."""
+    """Timeouts are 504 and other transport failures 502, on a portal page."""
 
     def _raise(_request: httpx.Request) -> httpx.Response:
         raise error
@@ -424,7 +424,7 @@ async def test_transport_failures_map_to_gateway_errors(
     async with client as ac:
         response = await ac.get("/documents/doc-1/preview", headers=viewer_headers)
     assert response.status_code == portal_status
-    assert response.text == "This is not available right now. Please try again later."
+    assert "This document cannot be opened right now" in response.text
 
 
 async def test_declared_length_over_cap_is_refused_before_streaming(

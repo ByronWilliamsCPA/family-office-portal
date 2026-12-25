@@ -33,8 +33,12 @@ logger = structlog.get_logger(__name__)
 OptionalSearch = Annotated[
     str | None, Query(max_length=200, description="Optional name search.")
 ]
-RequiredSearch = Annotated[
-    str, Query(min_length=1, max_length=200, description="Text to find in names.")
+LiveSearch = Annotated[
+    str,
+    Query(
+        max_length=200,
+        description="Text to find in names; empty when the box was cleared.",
+    ),
 ]
 
 
@@ -213,23 +217,30 @@ async def documents_folders(
 )
 async def documents_search(
     request: Request,
-    q: RequiredSearch,
+    q: LiveSearch = "",
 ) -> Response:
     """Return the search results fragment used by the Documents page.
+
+    An empty search returns an empty fragment, so clearing the box clears the
+    old results instead of leaving them on the page.
 
     When the document service is not connected the fragment says so, as the
     full page does, instead of listing links that could only answer 503.
 
     Args:
         request (Request): Current request.
-        q (RequiredSearch): Text to find in document names.
+        q (LiveSearch): Text to find in document names; may be empty.
 
     Returns:
         Response: HTML fragment listing matching documents.
     """
     query = q.strip()
-    results = await cache.search_documents(
-        query, include_confidential=include_confidential(request)
+    results = (
+        await cache.search_documents(
+            query, include_confidential=include_confidential(request)
+        )
+        if query
+        else []
     )
     return render(
         request,

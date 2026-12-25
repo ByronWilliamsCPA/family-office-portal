@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import ROUND_HALF_EVEN, Decimal
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -15,6 +15,7 @@ from fastapi.templating import Jinja2Templates
 from app.balances import format_amount
 from app.config import BACKENDS, display_zone, load_settings
 from app.document_files import document_url
+from app.entity_status import clean_date
 from app.retrieval.settings import document_search_connected
 
 if TYPE_CHECKING:
@@ -61,26 +62,36 @@ def friendly_date(value: str | None) -> str:
         value (str | None): ISO date text.
 
     Returns:
-        str: Plain-English date, or an empty string when missing.
+        str: Plain-English date, or an empty string when missing or not a
+        date. A document date is stored as the backend sent it, so one bad
+        value must not take down the page that lists it.
     """
-    if not value:
+    cleaned = clean_date(value)
+    if cleaned is None:
         return ""
-    parsed = datetime.fromisoformat(value)
+    parsed = datetime.fromisoformat(cleaned)
     return f"{parsed.strftime('%B')} {parsed.day}, {parsed.year}"
 
 
-def money(value: Decimal | float | None) -> str:
+def money(value: Decimal | float | str | None) -> str:
     """Format a dollar amount with no cents, for example "$1,250,000".
 
     Args:
-        value (Decimal | float | None): Amount in dollars.
+        value (Decimal | float | str | None): Amount in dollars. SQLite keeps
+            text it cannot read as a number, so a cached amount can be text.
 
     Returns:
-        str: Formatted amount, or "Not available" when missing.
+        str: Formatted amount, or "Not available" when missing or not a
+        finite number.
     """
     if value is None:
         return "Not available"
-    amount = Decimal(str(value)).quantize(Decimal(1), rounding=ROUND_HALF_EVEN)
+    try:
+        amount = Decimal(str(value)).quantize(Decimal(1), rounding=ROUND_HALF_EVEN)
+    except InvalidOperation:
+        return "Not available"
+    if not amount.is_finite():
+        return "Not available"
     sign = "-" if amount < 0 else ""
     return f"{sign}${abs(amount):,}"
 

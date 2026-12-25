@@ -14,6 +14,8 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
+import pytest
+
 from app.scheduler import TRIGGERS
 
 if TYPE_CHECKING:
@@ -91,13 +93,15 @@ async def test_documents_search_returns_html_partial(
     assert 'No documents match "tax"' in response.text
 
 
-async def test_documents_search_rejects_empty_query(
-    client: AsyncClient, viewer_headers: dict[str, str]
+@pytest.mark.parametrize("path", ["/documents/search?q=", "/documents/search"])
+async def test_documents_search_empty_query_clears_the_results(
+    client: AsyncClient, viewer_headers: dict[str, str], path: str
 ) -> None:
-    """An empty query is a validation error."""
+    """Clearing the box returns an empty fragment that replaces old results."""
     async with client as ac:
-        response = await ac.get("/documents/search?q=", headers=viewer_headers)
-    assert response.status_code == 422
+        response = await ac.get(path, headers=viewer_headers)
+    assert response.status_code == 200
+    assert response.text.strip() == ""
 
 
 async def test_document_preview_unknown_document_is_404(

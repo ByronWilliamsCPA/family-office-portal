@@ -190,19 +190,19 @@ async def test_entity_detail_path_param_never_crashes(
 async def test_document_search_query_validation_boundary(
     client: AsyncClient, query: str
 ) -> None:
-    """``q`` enforces ``min_length=1`` and ``max_length=200``.
+    """``q`` enforces ``max_length=200``.
 
-    Empty or over-long input is always 422; anything in between is always
-    200. This asserts the validation boundary itself, not just the absence
-    of a crash: a fuzz test that only checked "no 500" would miss a
-    regression that silently disabled either constraint.
+    Over-long input is always 422; anything else, including an empty box, is
+    always 200. This asserts the validation boundary itself, not just the
+    absence of a crash: a fuzz test that only checked "no 500" would miss a
+    regression that silently disabled the constraint.
 
     Args:
         client (AsyncClient): ASGI-wired HTTPX client (see ``conftest.py``).
         query (str): Hypothesis-generated free-text search query.
     """
     response = await client.get("/documents/search", params={"q": query})
-    if 1 <= len(query) <= _SEARCH_MAX_LENGTH:
+    if len(query) <= _SEARCH_MAX_LENGTH:
         assert response.status_code == 200
     else:
         assert response.status_code == 422
