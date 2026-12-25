@@ -61,6 +61,7 @@ class State(str, Enum):  # noqa: UP042  # StrEnum needs Python 3.11; the minimum
     DUE_SOON = "due_soon"
     OVERDUE = "overdue"
     NO_DATE = "no_date"
+    INACTIVE = "inactive"
     UNAVAILABLE = "unavailable"
 
 
@@ -81,7 +82,10 @@ _LABELS: dict[State, StatusLabel] = {
     State.CURRENT: StatusLabel(State.CURRENT, "Current"),
     State.DUE_SOON: StatusLabel(State.DUE_SOON, f"Due within {DUE_SOON_DAYS} days"),
     State.OVERDUE: StatusLabel(State.OVERDUE, "Overdue"),
-    State.NO_DATE: StatusLabel(State.NO_DATE, "No date on file"),
+    # llc-manager's "unknown" also covers an entity with everything already
+    # filed, so the words must not suggest a record is missing.
+    State.NO_DATE: StatusLabel(State.NO_DATE, "No upcoming date"),
+    State.INACTIVE: StatusLabel(State.INACTIVE, "Inactive"),
     State.UNAVAILABLE: StatusLabel(State.UNAVAILABLE, "Not available"),
 }
 
@@ -174,7 +178,7 @@ def status_label(
 
     * No stored status: no label (llc-manager sent no summary).
     * A word outside llc-manager's vocabulary: "Not available".
-    * ``unknown``: neutral "No date on file".
+    * ``unknown``: neutral "No upcoming date".
     * A cached ``current`` or ``due_soon`` whose date is now strictly before
       today (in ``DISPLAY_TIMEZONE``) shows as overdue, because the cache has
       aged past the date. Dates in the future are never changed: llc-manager
@@ -214,7 +218,9 @@ def entity_view(row: Any, today: date | None = None) -> dict[str, Any]:  # noqa:
     """Turn a cached entity row into a template-ready mapping.
 
     ``next_date`` is cleaned (an unusable cached date becomes None) and
-    ``status_label`` is added. Tolerates a row with no ``compliance_status``.
+    ``status_label`` is added. A closed entity reads "Inactive" unless a
+    filing is overdue or due soon. Tolerates a row with no
+    ``compliance_status``.
 
     Args:
         row (Any): ``aiosqlite.Row`` or mapping of the entities table.
@@ -225,7 +231,10 @@ def entity_view(row: Any, today: date | None = None) -> dict[str, Any]:  # noqa:
     """
     view = {key: row[key] for key in row.keys()}  # noqa: SIM118  # sqlite3.Row has no __iter__ of keys
     view["next_date"] = clean_date(view.get("next_date"))
-    view["status_label"] = status_label(
-        view.get("compliance_status"), view["next_date"], today
-    )
+    label = status_label(view.get("compliance_status"), view["next_date"], today)
+    # A final filing a closed entity still owes keeps its own label.
+    owed = label is not None and label.state in {State.OVERDUE, State.DUE_SOON}
+    if "status" in view and is_closed(view) and not owed:
+        label = _LABELS[State.INACTIVE]
+    view["status_label"] = label
     return view

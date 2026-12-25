@@ -12,7 +12,12 @@ from starlette.responses import (
 
 from app import cache
 from app.entity_status import entity_view
-from app.routes._context import freshness, include_confidential, list_freshness
+from app.routes._context import (
+    freshness,
+    include_confidential,
+    is_person,
+    list_freshness,
+)
 from app.templating import render
 
 router = APIRouter(tags=["entities"])
@@ -39,7 +44,9 @@ async def entities_index(request: Request) -> Response:
         request,
         "pages/entities.html",
         section="entities",
-        entities=[entity_view(row) for row in await cache.get_entities()],
+        entities=[
+            entity_view(row) for row in await cache.get_entities() if not is_person(row)
+        ],
         **(await freshness("entities")),
     )
 

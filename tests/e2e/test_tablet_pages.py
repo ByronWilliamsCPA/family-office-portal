@@ -107,7 +107,6 @@ PAGES: tuple[PageSpec, ...] = (
             "Due within 60 days",
             "Overdue",
             "Current",
-            "No date on file",
             "Not available",
         ),
     ),

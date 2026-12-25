@@ -96,7 +96,7 @@ async def test_list_shows_each_state_as_text(
             ("current", "Current"),
             ("due_soon", "Due within 60 days"),
             ("overdue", "Overdue"),
-            ("no_date", "No date on file"),
+            ("no_date", "No upcoming date"),
             ("unavailable", "Not available"),
         ]
     )

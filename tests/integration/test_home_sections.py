@@ -299,3 +299,68 @@ async def test_a_backend_that_is_not_connected_gets_no_freshness_line(
         assert "Not connected yet" in section
         assert "Not updated yet" not in section
         assert CANNOT_TELL not in section
+
+
+# --------------------------------------------------------------------------- #
+# People, closed entities and the registered agent
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("kind", ["individual", "Household"])
+async def test_people_are_left_out_of_entity_lists_only(
+    client: httpx.AsyncClient, db: Path, kind: str
+) -> None:
+    """People stay owners, document holders and pages, but not list entries."""
+    person = _entity(
+        db, "Example Relative", kind=kind, compliance="overdue", next_date=_day(-1)
+    )
+    _entity(db, "Example Oak LLC", kind=None)
+    _account(db, "xero:a", person)
+    _document(db, "Example Passport.pdf", person)
+
+    listing = await _html(client, "/entities")
+    assert "Example Relative" not in listing
+    assert "Example Oak LLC" in listing
+    home = await _html(client, "/")
+    assert "Example Relative" not in _section(home, "upcoming-heading")
+    assert "Example Relative" in _section(home, "held-heading")
+    assert "Example Relative" in await _html(client, "/documents?view=entity")
+    assert "Example Passport.pdf" in await _html(client, f"/entities/{person}")
+
+
+async def test_only_people_reads_as_an_empty_list(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """A cache holding only people has no entity to list."""
+    _entity(db, "Example Relative", kind="individual")
+    assert "No entities to show yet." in await _html(client, "/entities")
+
+
+async def test_closed_entity_reads_inactive_on_the_list(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """A closed LLC does not look like a live one with missing paperwork."""
+    closed = _entity(db, "Example Closed LLC", compliance="unknown", status="inactive")
+    _entity(db, "Example Filed LLC", compliance="unknown")
+    listing = await _html(client, "/entities")
+    row = re.search(r"Example Closed LLC.*?</li>", listing, re.DOTALL)
+    assert row is not None
+    assert _words(row.group(0)) == "Example Closed LLC Inactive"
+    assert "No upcoming date" in listing
+    assert "No date on file" not in listing
+    # The page already has a Status row that says so once.
+    detail = _words(await _html(client, f"/entities/{closed}"))
+    assert detail.count("Inactive") == 1
+    assert "Compliance" not in detail
+
+
+async def test_registered_agent_shows_only_when_known(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """The entity page names the registered agent once one is stored."""
+    known = _entity(db, "Example Oak LLC", agent="Example Agents Inc")
+    unknown = _entity(db, "Example Elm LLC")
+    html = await _html(client, f"/entities/{known}")
+    assert "Registered agent" in html
+    assert "Example Agents Inc" in html
+    assert "Registered agent" not in await _html(client, f"/entities/{unknown}")

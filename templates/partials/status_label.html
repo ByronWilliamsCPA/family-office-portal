@@ -7,6 +7,7 @@
   'due_soon': 'bg-yellow-100 text-yellow-900 border-yellow-700',
   'overdue': 'bg-red-100 text-red-900 border-red-700',
   'no_date': 'bg-slate-100 text-slate-800 border-slate-500',
+  'inactive': 'bg-slate-100 text-slate-800 border-slate-500',
   'unavailable': 'bg-slate-100 text-slate-800 border-slate-500',
 }[label.state.value] %}
 <span class="inline-block rounded-full border px-3 py-1 text-base font-medium {{ tone }}" data-status="{{ label.state.value }}">{{ label.text }}</span>
