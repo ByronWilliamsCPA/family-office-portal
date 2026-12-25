@@ -190,6 +190,7 @@ def test_a_one_word_title_needs_to_be_cited_to_count() -> None:
         ('See Tax law reference 4.4, "Gifts".', 1),
         ("The exclusion applies (4.4).", 1),
         ("The gift was $4.4 million, or 14.4 percent.", 0),
+        ("The rate was 4.4 percent on 4.4 million dollars.", 0),
         ("Gifts are discussed in general.", 0),
     ],
 )

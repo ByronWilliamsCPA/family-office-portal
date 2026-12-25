@@ -149,18 +149,16 @@ class BalanceTable:
         asked = self._categories_asked(question)
         if asked:
             return tuple(
-                replace(total, label=self._category_label(asked[total.category]))
-                if total.category is not None
-                else total
+                replace(total, label=self._category_label(total.category, asked))
                 for total in self.totals
-                if total.category in asked
+                if total.category is not None and total.category in asked
             )
         if self.accounts_named_in(question):
             return ()
         overall = self.overall_total()
         return () if overall is None else (overall,)
 
-    def _categories_asked(self, question: str) -> dict[str | None, tuple[str, str]]:
+    def _categories_asked(self, question: str) -> dict[str, str]:
         # An account or owner name such as "Maple Investments LLC" is not a
         # request for that category, so names are taken out first.
         text = word_run(question)
@@ -169,15 +167,15 @@ class BalanceTable:
         for name in sorted((word_run(n).strip() for n in names), key=len, reverse=True):
             if name:
                 text = text.replace(f" {name} ", " | ")
-        asked: dict[str | None, tuple[str, str]] = {}
+        asked: dict[str, str] = {}
         for category, label, words in _CATEGORY_ASKED:
             text, found = words.subn("|", text)
             if found:
-                asked[category] = (category, label)
+                asked[category] = label
         return asked
 
-    def _category_label(self, asked: tuple[str, str]) -> str:
-        category, label = asked
+    def _category_label(self, category: str, asked: dict[str, str]) -> str:
+        label = asked[category]
         left_out = any(
             a.category == category and a.currency != USD for a in self.accounts
         )

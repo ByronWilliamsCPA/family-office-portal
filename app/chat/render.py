@@ -151,7 +151,8 @@ def _number_named(number: str, answer: str) -> bool:
     # A bare whole number is too common to mean anything on its own.
     lead = r"reference\s+" if number.isdigit() else ""
     # Not part of a longer number or a money or percentage figure.
-    pattern = rf"{lead}(?<![\w$.,]){re.escape(number)}(?![\w%]|[.,]\d)"
+    figure = r"[\w%]|[.,]\d|\s*(?:percent|thousand|million|billion)\b"
+    pattern = rf"{lead}(?<![\w$.,]){re.escape(number)}(?!{figure})"
     return re.search(pattern, answer, re.IGNORECASE) is not None
 
 
