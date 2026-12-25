@@ -36,6 +36,9 @@ from apscheduler.events import (  # pyright: ignore[reportMissingTypeStubs]  # A
 from apscheduler.schedulers.background import (  # pyright: ignore[reportMissingTypeStubs]  # APScheduler 3 ships no stubs
     BackgroundScheduler,
 )
+from apscheduler.schedulers.base import (  # pyright: ignore[reportMissingTypeStubs]  # APScheduler 3 ships no stubs
+    STATE_RUNNING,
+)
 from apscheduler.triggers.cron import (  # pyright: ignore[reportMissingTypeStubs]  # APScheduler 3 ships no stubs
     CronTrigger,
 )
@@ -222,6 +225,7 @@ def _record(
     *,
     message: str | None = None,
     rows: int | None = None,
+    duration_ms: int | None = None,
 ) -> None:
     """Append one row to ``refresh_log``; never raise.
 
@@ -230,19 +234,22 @@ def _record(
         status (str): ``success`` or ``error``.
         message (str | None): Short error description.
         rows (int | None): Rows written on success.
+        duration_ms (int | None): How long the run took, when it ran.
     """
     try:
         conn = connect_sync(load_settings().sqlite_path)
         try:
             conn.execute(
-                "INSERT INTO refresh_log (service, status, message, rows, ran_at) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO refresh_log "
+                "(service, status, message, rows, ran_at, duration_ms) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     service,
                     status,
                     (message or "")[:_MAX_MESSAGE_LENGTH] or None,
                     rows,
                     _now(),
+                    duration_ms,
                 ),
             )
             conn.commit()
@@ -262,6 +269,11 @@ class RefreshOutcome(Enum):
     SUCCEEDED = "succeeded"
     BACKEND_UNAVAILABLE = "backend_unavailable"  # worth an early retry
     NOT_REFRESHED = "not_refreshed"  # skipped, or failed in another way
+
+
+def _elapsed_ms(started: float) -> int:
+    """Return whole milliseconds since a ``_monotonic`` reading."""
+    return round((_monotonic() - started) * 1000)
 
 
 def request_shutdown() -> None:
@@ -662,6 +674,7 @@ def _refresh_once(
 ) -> RefreshOutcome:
     settings = load_settings()
     budget = _RetryBudget()
+    started = _monotonic()
     headers = {"Accept": "application/json", "X-API-Key": connection.api_key}
     try:
         limit = settings.backend_timeout_seconds * RESPONSE_DEADLINE_TIMEOUTS
@@ -672,8 +685,14 @@ def _refresh_once(
         ) as client:
             payload = fetch(client, connection.url.rstrip("/"), budget)
     except Exception as exc:  # noqa: BLE001  # every run must leave a record
-        logger.warning("refresh_failed", service=service, error=type(exc).__name__)
-        _record(service, "error", message=failure_message(exc))
+        elapsed = _elapsed_ms(started)
+        logger.warning(
+            "refresh_failed",
+            service=service,
+            error=type(exc).__name__,
+            elapsed_ms=elapsed,
+        )
+        _record(service, "error", message=failure_message(exc), duration_ms=elapsed)
         if _backend_unavailable(exc) and not budget.waited:
             return RefreshOutcome.BACKEND_UNAVAILABLE
         return RefreshOutcome.NOT_REFRESHED
@@ -695,13 +714,18 @@ def _refresh_once(
             finally:
                 conn.close()
     except Exception as exc:  # noqa: BLE001  # every run must leave a record
+        elapsed = _elapsed_ms(started)
         logger.warning(
-            "refresh_write_failed", service=service, error=type(exc).__name__
+            "refresh_write_failed",
+            service=service,
+            error=type(exc).__name__,
+            elapsed_ms=elapsed,
         )
-        _record(service, "error", message=failure_message(exc))
+        _record(service, "error", message=failure_message(exc), duration_ms=elapsed)
         return RefreshOutcome.NOT_REFRESHED
-    logger.info("refresh_succeeded", service=service, rows=count)
-    _record(service, "success", rows=count)
+    elapsed = _elapsed_ms(started)
+    logger.info("refresh_succeeded", service=service, rows=count, elapsed_ms=elapsed)
+    _record(service, "success", rows=count, duration_ms=elapsed)
     return RefreshOutcome.SUCCEEDED
 
 
@@ -1187,6 +1211,7 @@ def snapshot_balances_daily() -> None:
         logger.info("refresh_skipped_already_running", service=_BALANCES_DAILY_SERVICE)
         return
     try:
+        started = _monotonic()
         today = balances.local_today().isoformat()
         try:
             with _WRITE_LOCK:
@@ -1202,10 +1227,16 @@ def snapshot_balances_daily() -> None:
                 service=_BALANCES_DAILY_SERVICE,
                 error=type(exc).__name__,
             )
-            _record(_BALANCES_DAILY_SERVICE, "error", message=type(exc).__name__)
+            _record(
+                _BALANCES_DAILY_SERVICE,
+                "error",
+                message=type(exc).__name__,
+                duration_ms=_elapsed_ms(started),
+            )
             return
-        logger.info("balance_snapshot_written", rows=count)
-        _record(_BALANCES_DAILY_SERVICE, "success", rows=count)
+        elapsed = _elapsed_ms(started)
+        logger.info("balance_snapshot_written", rows=count, elapsed_ms=elapsed)
+        _record(_BALANCES_DAILY_SERVICE, "success", rows=count, duration_ms=elapsed)
     finally:
         lock.release()
 
@@ -1306,6 +1337,36 @@ def _early_retry_listener(
         )
 
     return _after_run
+
+
+def scheduler_is_running(scheduler: BackgroundScheduler) -> bool:
+    """Say whether a scheduler is started and not paused.
+
+    Args:
+        scheduler (BackgroundScheduler): The app's scheduler.
+
+    Returns:
+        bool: True only while it is handing out jobs.
+    """
+    return scheduler.state == STATE_RUNNING  # pyright: ignore[reportUnknownMemberType]
+
+
+def next_run_times(scheduler: BackgroundScheduler) -> dict[str, datetime]:
+    """Return when each job runs next, counting its pending early retries.
+
+    Args:
+        scheduler (BackgroundScheduler): A running scheduler.
+
+    Returns:
+        dict[str, datetime]: Job name from ``JOBS`` to its earliest next run.
+    """
+    times: dict[str, datetime] = {}
+    for job in cast("list[Any]", scheduler.get_jobs()):  # pyright: ignore[reportUnknownMemberType]
+        name = str(job.id).partition(_RETRY_ID_MARK)[0]
+        upcoming: datetime | None = job.next_run_time
+        if upcoming is not None and (name not in times or upcoming < times[name]):
+            times[name] = upcoming
+    return times
 
 
 def build_scheduler(settings: Settings | None = None) -> BackgroundScheduler:

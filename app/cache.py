@@ -259,19 +259,37 @@ async def search_documents(
     )
 
 
-async def get_refresh_log(limit: int = 200) -> list[aiosqlite.Row]:
-    """Return the most recent refresh log rows, newest first.
+async def get_refresh_log() -> list[aiosqlite.Row]:
+    """Return each service's newest success and newest error, however old.
 
-    Args:
-        limit (int): Maximum rows returned.
+    A plain "latest rows" read would let busy services push a dead one, or its
+    last success, out of sight.
 
     Returns:
-        list[aiosqlite.Row]: Refresh log rows.
+        list[aiosqlite.Row]: At most two refresh log rows per service.
     """
     return await _fetch_all(
-        "SELECT * FROM refresh_log ORDER BY id DESC LIMIT ?",
-        (limit,),
+        "SELECT * FROM refresh_log WHERE id IN "
+        "(SELECT MAX(id) FROM refresh_log GROUP BY service, status)"
     )
+
+
+async def get_balance_provider_times() -> dict[str, datetime | None]:
+    """Return each balance provider's latest delivery time.
+
+    A provider is the part of an account id before the first colon, and all of
+    its rows carry one delivery time (see ``_FRESHNESS_AGGREGATE``).
+
+    Returns:
+        dict[str, datetime | None]: Provider to delivery time, None when the
+        stored time cannot be read.
+    """
+    rows = await _fetch_all(
+        "SELECT substr(account_id, 1, instr(account_id, ':') - 1) AS provider, "
+        "MIN(fetched_at) AS oldest FROM account_balances "
+        "GROUP BY provider ORDER BY provider"
+    )
+    return {str(r["provider"]): parse_timestamp_or_none(r["oldest"]) for r in rows}
 
 
 def _parse_timestamp(value: str) -> datetime:
@@ -483,7 +501,7 @@ class PortfolioAccount:
     fetched_at: datetime | None
 
 
-def _parse_timestamp_or_none(value: object) -> datetime | None:
+def parse_timestamp_or_none(value: object) -> datetime | None:
     """Parse a stored fetch time, returning None when it is empty or unreadable.
 
     The only writer stores an offset-aware UTC ISO 8601 string in a NOT NULL
@@ -713,7 +731,7 @@ async def get_portfolio_accounts() -> list[PortfolioAccount]:
             category=str(r["category"]),
             value=_dollars(r["value_cents"]),
             as_of=str(r["as_of"]),
-            fetched_at=_parse_timestamp_or_none(r["fetched_at"]),
+            fetched_at=parse_timestamp_or_none(r["fetched_at"]),
         )
         for r in rows
         if r["category"] in PORTFOLIO_CATEGORIES

@@ -105,6 +105,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     settings = load_settings()
     init_schema(settings.sqlite_path)
     scheduler = build_scheduler(settings) if settings.scheduler_enabled else None
+    _app.state.scheduler = scheduler  # read by the admin refresh status
     clear_shutdown()
     if scheduler is not None:
         scheduler.start()  # pyright: ignore[reportUnknownMemberType]  # untyped APScheduler 3

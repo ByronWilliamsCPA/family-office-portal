@@ -76,7 +76,7 @@
         "type": "object"
       },
       "RefreshLogEntry": {
-        "description": "One row of the refresh history for a backend service.",
+        "description": "The current state and recent history of one service.",
         "properties": {
           "is_stale": {
             "description": "True when the cached dataset has exceeded its staleness window.",
@@ -85,6 +85,21 @@
             ],
             "title": "Is Stale",
             "type": "boolean"
+          },
+          "last_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long the newest logged run took, when it was timed.",
+            "examples": [
+              420
+            ],
+            "title": "Last Duration Ms"
           },
           "last_error_at": {
             "anyOf": [
@@ -131,6 +146,21 @@
             ],
             "title": "Last Success At"
           },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ISO 8601 time of the next scheduled run or early retry. Null when the scheduler is not running or nothing is scheduled.",
+            "examples": [
+              "2026-05-16T07:00:00+00:00"
+            ],
+            "title": "Next Run At"
+          },
           "service": {
             "description": "Backend service identifier.",
             "examples": [
@@ -138,11 +168,40 @@
             ],
             "title": "Service",
             "type": "string"
+          },
+          "stale_providers": {
+            "description": "Balance providers whose latest delivery is out of date.",
+            "examples": [
+              [
+                "xero"
+              ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "title": "Stale Providers",
+            "type": "array"
+          },
+          "state": {
+            "description": "not_connected (no URL or intake key), never_run (nothing logged), failing (the newest run failed), stale (out of date) or ok.",
+            "enum": [
+              "not_connected",
+              "never_run",
+              "ok",
+              "failing",
+              "stale"
+            ],
+            "examples": [
+              "ok"
+            ],
+            "title": "State",
+            "type": "string"
           }
         },
         "required": [
           "service",
-          "is_stale"
+          "is_stale",
+          "state"
         ],
         "title": "RefreshLogEntry",
         "type": "object"
@@ -151,16 +210,25 @@
         "description": "Response payload for ``GET /admin/refresh-status``.",
         "properties": {
           "entries": {
-            "description": "One entry per backend service tracked by the scheduler.",
+            "description": "One entry for every known service, whether or not it ran.",
             "items": {
               "$ref": "#/components/schemas/RefreshLogEntry"
             },
             "title": "Entries",
             "type": "array"
+          },
+          "scheduler_running": {
+            "description": "True when the refresh scheduler is started and not paused.",
+            "examples": [
+              true
+            ],
+            "title": "Scheduler Running",
+            "type": "boolean"
           }
         },
         "required": [
-          "entries"
+          "entries",
+          "scheduler_running"
         ],
         "title": "RefreshStatusResponse",
         "type": "object"
@@ -319,7 +387,7 @@
     },
     "/admin/refresh-status": {
       "get": {
-        "description": "Return the latest success and failure per backend service.\n\nAuthentication: Admin only (ADR-005). Services that have never run are\nomitted.\n\nReturns:\n    RefreshStatusResponse: One entry per service that has run.",
+        "description": "Return the state, last success and last failure of every service.\n\nAuthentication: Admin only (ADR-005).\n\nArgs:\n    request (Request): Current request.\n\nReturns:\n    RefreshStatusResponse: One entry per known service, and whether the\n    scheduler is running.",
         "operationId": "refresh_status_admin_refresh_status_get",
         "responses": {
           "200": {
