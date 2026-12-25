@@ -23,7 +23,7 @@
     {% if chat_outcome %}{% with outcome = chat_outcome %}{% include "partials/chat_turn.html" %}{% endwith %}{% endif %}
   </div>
   {% if chat.connected %}
-  <p id="chat-problem" class="mt-4 text-amber-800" role="alert" hidden>The question could not be sent or answered. Your question is still in the box. If you added a picture, check that it is under 10 MB, then try again.</p>
+  <p id="chat-problem" class="mt-4 text-amber-800" role="alert" hidden>The question could not be sent or answered. Your question is still in the box. If you added a picture, check that it is under 10 MB, then try again. If it still fails, <a class="text-blue-800 underline" href="/">open the Home page again</a>. You may be asked to sign in.</p>
   <form class="mt-4 space-y-3" method="post" action="/chat/ask#chat-heading" enctype="multipart/form-data"
         hx-post="/chat/ask" hx-encoding="multipart/form-data" hx-target="#chat-turns" hx-swap="beforeend"
         hx-disabled-elt="find button"

@@ -128,14 +128,18 @@ def preview_url(citation: DocumentCitation) -> str | None:
     return document_url(citation.document_id, "preview", citation.page_start)
 
 
-def _title_forms(citation: DocumentCitation) -> tuple[str, tuple[str, ...], str]:
+def _title_forms(
+    citation: DocumentCitation, law_titles: set[str]
+) -> tuple[str, tuple[str, ...], str]:
     """Return the ways an answer could name a document, as word runs.
 
-    A one-word title such as "Will" is an ordinary word too, so it counts
-    only when it is cited with a page or its date.
+    A one-word title such as "Will" is an ordinary word too, and a title a
+    tax-law entry also has ("Power of Attorney") may mean that entry, so
+    either counts only when it is cited with a page or its date.
 
     Args:
         citation (DocumentCitation): A family-document citation.
+        law_titles (set[str]): Titles of the tax-law entries searched.
 
     Returns:
         tuple[str, tuple[str, ...], str]: The title, the forms that name it
@@ -145,7 +149,8 @@ def _title_forms(citation: DocumentCitation) -> tuple[str, tuple[str, ...], str]
     if not title:
         return "", (), ""
     date = word_run(document_date(citation)).strip()
-    plain = (title,) if " " in title else (f"{title} page", f"{title} pages")
+    shared = " " not in title or title in law_titles
+    plain = (f"{title} page", f"{title} pages") if shared else (title,)
     return title, plain, f"{title} {date}" if date else ""
 
 
@@ -179,8 +184,13 @@ def _named_in(results: Sequence[SearchResult], answer: str) -> list[bool]:
     Returns:
         list[bool]: One flag per result, in order.
     """
+    law_titles = {
+        word_run(clean_label(r.citation.title or "")).strip()
+        for r in results
+        if isinstance(r.citation, TaxLawCitation)
+    }
     forms = [
-        _title_forms(r.citation)
+        _title_forms(r.citation, law_titles)
         if isinstance(r.citation, DocumentCitation)
         else ("", (), "")
         for r in results

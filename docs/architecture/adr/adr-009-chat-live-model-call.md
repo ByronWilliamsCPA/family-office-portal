@@ -296,15 +296,28 @@ to the ones above.
 
 - Accounts that share a name are all shown, each with its owner. Before, one
   of them was shown and could be taken for the other.
+- Every total covers all owners, and a category total says so ("All cash
+  accounts"). A question that names an owner gets no total: the reply says
+  Finances shows each owner's total. An owner counts by full name, by the name
+  without an ending such as "LLC", or by its first word, because a wrong match
+  only hides a figure.
 - A balance question that names a category (cash, investments, retirement,
   alternative investments, digital currency) gets that category's total and no
-  other, except as below. One that names an account gets no total. Otherwise the overall total
-  is shown. A category total that leaves out other currencies says so.
+  other, except as below. The bank and checking accounts mean cash; an IRA, a
+  401(k) and a pension mean retirement; bitcoin and ethereum mean digital
+  currency. A category total that leaves out other currencies says so.
+- A question that names an account gets no total, unless it also asks for
+  everything ("altogether", "total worth", "including" it). When the account's
+  name starts with a category word ("Retirement Savings"), that category's
+  total is shown beside it. Otherwise the overall total is shown, with the note
+  that the home, vehicles and loans are not included.
 - "Including", "with", "plus", "as well as" or "counting" a category also shows
   the overall total. A category left out ("not counting", "excluding",
   "except", "without", "other than" and the like) gets no total of its own,
   and if no other category is asked for, no total at all, because the overall
-  one counts it.
+  one counts it. When a word that takes something away ("not", "isn't",
+  "leave out") is left over outside those phrases, no category total is shown,
+  since it may be the category the person excluded.
 - An account or owner name in the question is not read as a category, with or
   without an ending such as "LLC" or "Trust". A name that is only a category
   ("Cash") is still read as one, so the category total is shown and the account
@@ -331,6 +344,8 @@ to the ones above.
   the rest are under "Other documents that were checked". When none is named
   the one list is "Documents that were checked". This is a text match: a
   source the answer only paraphrases is listed as checked.
+- A title that a tax-law entry also has ("Power of Attorney") names the family
+  document only when it comes with a page or a date.
 - A tax-law number counts only after "reference" or "tax law", or inside
   brackets (not for a bare whole number), because family documents number
   their sections the same way.

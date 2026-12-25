@@ -180,11 +180,11 @@ def _table_with_categories() -> BalanceTable:
 @pytest.mark.parametrize(
     ("question", "labels"),
     [
-        ("How much cash do we have?", ["Cash accounts"]),
-        ("What are our investments worth?", ["Investment accounts"]),
+        ("How much cash do we have?", ["All cash accounts"]),
+        ("What are our investments worth?", ["All investment accounts"]),
         (
             "What is the total in retirement and investment accounts?",
-            ["Investment accounts", "Retirement accounts"],
+            ["All investment accounts", "All retirement accounts"],
         ),
         ("What is the total value?", ["All US dollar accounts"]),
         ("How much do we have?", ["All US dollar accounts"]),
@@ -210,7 +210,7 @@ def test_category_total_says_when_other_currencies_are_left_out() -> None:
         totals=(BalanceTotal("Category Cash", Decimal(1), "2026-10-01", "Cash"),),
     )
     found = table.totals_for("How much cash do we have?")
-    assert [t.label for t in found] == ["Cash accounts in US dollars"]
+    assert [t.label for t in found] == ["All cash accounts in US dollars"]
 
 
 def test_an_owner_name_is_not_read_as_a_category() -> None:
@@ -224,8 +224,7 @@ def test_an_owner_name_is_not_read_as_a_category() -> None:
             ),
         ),
     )
-    found = table.totals_for("What is Maple Investments LLC worth?")
-    assert [t.label for t in found] == [OVERALL_LABEL]
+    assert table.totals_for("What is Maple Investments LLC worth?") == ()
 
 
 def _totals(*categories: str) -> tuple[BalanceTotal, ...]:
@@ -242,12 +241,12 @@ def _totals(*categories: str) -> tuple[BalanceTotal, ...]:
 @pytest.mark.parametrize(
     ("question", "labels", "also_listed"),
     [
-        ("How much cash do we have?", ["Cash accounts"], ["Cash"]),
-        ("What is our cash balance?", ["Cash accounts"], ["Cash"]),
-        ("What is the total cash?", ["Cash accounts"], ["Cash"]),
+        ("How much cash do we have?", ["All cash accounts"], ["Cash"]),
+        ("What is our cash balance?", ["All cash accounts"], ["Cash"]),
+        ("What is the total cash?", ["All cash accounts"], ["Cash"]),
         (
             "How much is in retirement, in total?",
-            ["Retirement accounts"],
+            ["All retirement accounts"],
             ["Retirement"],
         ),
     ],
@@ -269,10 +268,10 @@ def test_an_account_called_like_a_kind_of_money_keeps_the_total(
 
 
 ALL = OVERALL_LABEL
-CASH = "Cash accounts"
-CRYPTO = "Digital currency accounts"
-INVESTED = "Investment accounts"
-RETIRED = "Retirement accounts"
+CASH = "All cash accounts"
+CRYPTO = "All digital currency accounts"
+INVESTED = "All investment accounts"
+RETIRED = "All retirement accounts"
 
 
 @pytest.mark.parametrize(
@@ -317,9 +316,9 @@ def test_including_and_leaving_out_a_kind_of_money(
 @pytest.mark.parametrize(
     ("owner", "question", "labels"),
     [
-        ("Maple Investments LLC", "What is Maple Investments worth?", [ALL]),
-        ("Maple Investments, L.L.C.", "What is Maple Investments worth?", [ALL]),
-        ("Oak Retirement Family Trust", "Oak Retirement Family's balance?", [ALL]),
+        ("Maple Investments LLC", "What is Maple Investments worth?", []),
+        ("Maple Investments, L.L.C.", "What is Maple Investments worth?", []),
+        ("Oak Retirement Family Trust", "Oak Retirement Family's balance?", []),
         # Cut short, this name is only a kind of money, so it is still read as one.
         ("Retirement Trust", "How much is in retirement?", [RETIRED]),
         ("Maple Investments LLC", "What are our investments worth?", [INVESTED]),
@@ -334,3 +333,133 @@ def test_an_owner_named_without_its_ending_is_not_read_as_a_category(
         totals=_totals("Investments", "Retirement"),
     )
     assert [t.label for t in table.totals_for(question)] == labels
+
+
+def _family() -> BalanceTable:
+    accounts = (
+        _account("Checking", entity="Maple Holdings LLC"),
+        _account("Family Checking", entity="Example Family Trust"),
+        _account("Savings", entity="Jane Example"),
+        _account("Harbor Brokerage", entity="Jane Example", category="Investments"),
+        _account("John IRA", entity="John Example", category="Retirement"),
+        _account("Retirement Savings", entity="John Example", category="Retirement"),
+    )
+    return BalanceTable(
+        accounts=accounts,
+        totals=_totals("Cash", "Digital currency", "Investments", "Retirement"),
+    )
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How much cash does Maple Holdings have?",
+        "How much is John's retirement worth?",
+        "How much is John\u2019s retirement worth?",
+        "How much does Jane have?",
+        "What is Maple worth?",
+        "How much do we have, not counting Maple Holdings?",
+        "What is the Example Family Trust worth?",
+    ],
+)
+def test_a_question_about_one_owner_gets_no_total_of_everyone(question: str) -> None:
+    """The portal's totals cover every owner, so none of them answers this."""
+    table = _family()
+    assert table.totals_for(question) == ()
+    assert table.owner_total_asked(question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How much do we have?",
+        "What is our family worth?",
+        "How much will we have in cash?",
+        "How much is in Family Checking?",
+        "What does Jane's will say?",
+    ],
+)
+def test_an_ordinary_question_does_not_name_an_owner(question: str) -> None:
+    """Family words and account names are not mentions of an owner."""
+    assert not _family().owner_total_asked(question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How much do we have, not counting the money in our retirement accounts?",
+        "How much do we have, not counting what's in retirement?",
+        "What is our total excluding our own retirement accounts?",
+        "How much do we have that isn't in retirement?",
+        "How much are we worth if you don't include retirement?",
+        "What is our total, but not retirement?",
+        "What are we worth if we leave out retirement?",
+        "What is our total? Do not count the retirement accounts.",
+        "What is our total except for the money in crypto?",
+        "How much of our money, that's not crypto, do we have in total?",
+    ],
+)
+def test_a_left_out_kind_is_never_the_figure_shown(question: str) -> None:
+    """Any wording that takes a kind of money out gets no figure for that kind."""
+    assert _family().totals_for(question) == ()
+
+
+def test_money_left_over_is_not_money_left_out() -> None:
+    """ "Left" alone takes nothing away."""
+    found = _family().totals_for("How much cash do we have left?")
+    assert [t.label for t in found] == [CASH]
+
+
+@pytest.mark.parametrize(
+    ("question", "labels"),
+    [
+        ("What is our total balance, savings and all?", [ALL]),
+        ("How much do we have altogether, savings included?", [ALL]),
+        ("What is our total worth, counting the Harbor Brokerage?", [ALL]),
+        ("How much do we have altogether, including checking?", [ALL]),
+        ("How much retirement savings do we have?", [RETIRED]),
+        ("What is the balance of Savings?", []),
+        ("What is our total worth, not counting the Harbor Brokerage?", []),
+    ],
+)
+def test_asking_for_everything_keeps_the_total_beside_an_account(
+    question: str, labels: list[str]
+) -> None:
+    """An account named on the way to asking for a total does not replace it."""
+    assert [t.label for t in _family().totals_for(question)] == labels
+
+
+@pytest.mark.parametrize(
+    ("question", "names"),
+    [
+        ("How much is in John's IRA?", ["John IRA"]),
+        ("How much is in John\u2019s IRA?", ["John IRA"]),
+    ],
+)
+def test_a_possessive_still_names_the_account(question: str, names: list[str]) -> None:
+    """ "John's IRA" is the account called "John IRA"."""
+    table = _family()
+    assert [a.name for a in table.accounts_named_in(question)] == names
+    assert table.totals_for(question) == ()
+
+
+@pytest.mark.parametrize(
+    ("question", "label"),
+    [
+        ("How much money is in our bank accounts?", "All cash accounts"),
+        ("How much is in the bank?", "All cash accounts"),
+        ("How much is in our IRAs?", "All retirement accounts"),
+        ("How much is in our 401(k)?", "All retirement accounts"),
+        ("What are our pensions worth?", "All retirement accounts"),
+        ("How much bitcoin do we have?", "All digital currency accounts"),
+    ],
+)
+def test_everyday_words_for_a_kind_of_money(question: str, label: str) -> None:
+    """The bank means cash and an IRA means retirement."""
+    assert [t.label for t in _family().totals_for(question)] == [label]
+
+
+def test_checking_means_cash_when_no_account_is_called_that() -> None:
+    """An account literally called "Checking" answers for itself instead."""
+    found = _table_with_categories().totals_for("How much do we have in checking?")
+    assert [t.label for t in found] == ["All cash accounts"]

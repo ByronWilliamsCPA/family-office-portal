@@ -39,31 +39,43 @@ if TYPE_CHECKING:
 USD = "USD"
 OVERALL_LABEL = "All US dollar accounts"
 _WORD = re.compile(r"[a-z0-9]+")
+_POSSESSIVE = re.compile("['\u2019]s\\b")
 # A simple keyword match, not an intent check (ADR-009).
 _BALANCE_WORDS = re.compile(
     r"\b(balances?|totals?|worth|how much|value|cash)\b", re.IGNORECASE
 )
 # The words a question uses for each kind of money.
 _ALTERNATIVES = r"alternatives?(?: investments?)?"
-_CASH = r"cash"
+_CASH = (
+    r"cash|bank accounts?|(?:in|at) (?:(?:the|our) )?banks?"
+    r"|checking accounts?|in checking"
+)
 _INVESTMENTS = r"investments?|invested"
-_RETIREMENT = r"retirement"
-_DIGITAL = r"digital currenc(?:y|ies)|crypto(?:currency|currencies)?"
+_RETIREMENT = r"retirement|iras?|401 ?ks?|pensions?"
+_DIGITAL = r"digital currenc(?:y|ies)|crypto(?:currency|currencies)?|bitcoins?|ethereum"
 # For each intake category: what the page calls its total, and the words in a
 # question that ask for it. Alternatives comes first and takes its words out,
 # so "alternative investments" does not also ask for Investments.
 _CATEGORY_ASKED: tuple[tuple[str, str, re.Pattern[str]], ...] = (
     (
         "Alternatives",
-        "Alternative investment accounts",
+        "All alternative investment accounts",
         re.compile(rf"\b(?:{_ALTERNATIVES})\b"),
     ),
-    ("Cash", "Cash accounts", re.compile(rf"\b(?:{_CASH})\b")),
-    ("Investments", "Investment accounts", re.compile(rf"\b(?:{_INVESTMENTS})\b")),
-    ("Retirement", "Retirement accounts", re.compile(rf"\b(?:{_RETIREMENT})\b")),
+    ("Cash", "All cash accounts", re.compile(rf"\b(?:{_CASH})\b")),
+    (
+        "Investments",
+        "All investment accounts",
+        re.compile(rf"\b(?:{_INVESTMENTS})\b"),
+    ),
+    (
+        "Retirement",
+        "All retirement accounts",
+        re.compile(rf"\b(?:{_RETIREMENT})\b"),
+    ),
     (
         "Digital currency",
-        "Digital currency accounts",
+        "All digital currency accounts",
         re.compile(rf"\b(?:{_DIGITAL})\b"),
     ),
 )
@@ -87,10 +99,29 @@ _ADDED_IN = re.compile(
     rf"\b(?:including|with|plus|as well as|counting) {_KINDS}"
     rf"|\b{_KINDS} (?:included|counted)\b"
 )
+# Words that take something away. One left over after the phrases above means
+# the portal cannot tell what was left out, so no figure for a kind of money is
+# offered: it could be the very kind the person excluded.
+_REMOVAL = re.compile(
+    r"\b(?:not|no|nor|neither|never|cannot|[a-z]*n t|non|without|except|"
+    r"exclud\w*|excl|minus|omit\w*|ignor\w*|skip\w*|besides|apart|aside|"
+    r"outside|other than|rather than|instead of|leav(?:e|ing) out|left out)\b"
+)
+# Words that ask for everything, even when an account is mentioned on the way.
+_WHOLE = re.compile(
+    r"\b(?:altogether|all together|in all|overall|everything|net worth|"
+    r"total worth|total balance|and all|including|included|counting|"
+    r"all (?:of )?(?:our|the|my) (?:accounts|money))\b"
+)
 # Endings of a company or trust name that people leave off when they say it.
 _OWNER_ENDING = re.compile(
     r"(?: (?:l ?l ?c|l ?l ?p|l ?p|ltd|limited|inc|incorporated|co|corp|"
     r"corporation|company|partnership|trust))+$"
+)
+# First words of an owner's name that are also ordinary words in a question.
+_NOT_A_NAME = frozenset(
+    {"the", "and", "our", "all", "new", "may", "will", "one", "first"}
+    | {"family", "estate", "trust"}
 )
 
 
@@ -164,13 +195,14 @@ class BalanceTable:
     def totals_for(self, question: str) -> tuple[BalanceTotal, ...]:
         """Return the totals that answer a balance question.
 
-        A question that names a kind of account ("cash", "retirement") gets
-        that category's total, or nothing when there is none, never a
+        Every total covers all owners, so a question that names an owner gets
+        none. A question that names a kind of account ("cash", "retirement")
+        gets that category's total, or nothing when there is none, never a
         different total. "Including crypto" adds the overall total to it.
         "Not counting retirement" gets no retirement total, and no overall
         total either, because that one counts retirement. A question that
-        names an account gets no total. Any other balance question gets the
-        overall total.
+        names an account gets the overall total only when it also asks for
+        everything. Any other balance question gets the overall total.
 
         Args:
             question (str): The question as asked.
@@ -178,23 +210,88 @@ class BalanceTable:
         Returns:
             tuple[BalanceTotal, ...]: Totals to show, possibly none.
         """
-        if not _BALANCE_WORDS.search(question):
+        if not _BALANCE_WORDS.search(question) or self.owners_named_in(question):
             return ()
         text, left_out = _LEFT_OUT.subn("|", self._without_names(question))
+        removes = _REMOVAL.search(text) is not None
         asked = _categories_in(text)
+        if asked:
+            return () if removes else self._kinds_asked(asked, text)
+        return () if left_out else self._no_kind_asked(question, removes=removes)
+
+    def _kinds_asked(
+        self, asked: dict[str, str], text: str
+    ) -> tuple[BalanceTotal, ...]:
+        found = self._category_totals(asked)
         overall = self.overall_total()
-        if not asked:
-            if left_out or overall is None or self.accounts_named_in(question):
-                return ()
-            return (overall,)
-        found = tuple(
+        if overall is not None and _ADDED_IN.search(text):
+            return (overall, *found)
+        return found
+
+    def _no_kind_asked(
+        self, question: str, *, removes: bool
+    ) -> tuple[BalanceTotal, ...]:
+        overall = self.overall_total()
+        whole = (overall,) if overall is not None else ()
+        named = self.accounts_named_in(question)
+        if not named:
+            return whole
+        if removes:
+            return ()
+        # "How much retirement savings do we have?" may mean the account of
+        # that name or all retirement money, so the category is shown as well.
+        found = self._category_totals(_categories_starting(named))
+        if _WHOLE.search(word_run(question)):
+            return (*whole, *found)
+        return found
+
+    def owners_named_in(self, question: str) -> tuple[str, ...]:
+        """Return the owners a question names.
+
+        An owner counts by full name, by the name without an ending such as
+        "LLC", or by its first word ("Jane's", "Maple"). A wrong match only
+        hides a total, so the first word is taken too.
+
+        Args:
+            question (str): The question as asked.
+
+        Returns:
+            tuple[str, ...]: Owner names as the portal holds them.
+        """
+        text = word_run(question)
+        # "Maple Checking" names an account, not the owner Maple.
+        for name in sorted(
+            (word_run(a.name).strip() for a in self.accounts), key=len, reverse=True
+        ):
+            text = text.replace(f" {name} ", " | ")
+        owners = dict.fromkeys(a.entity for a in self.accounts if a.entity)
+        return tuple(
+            owner
+            for owner in owners
+            if any(f" {form} " in text for form in _owner_forms(owner))
+        )
+
+    def owner_total_asked(self, question: str) -> bool:
+        """Say whether a balance question asks about one owner.
+
+        Args:
+            question (str): The question as asked.
+
+        Returns:
+            bool: True when totals exist but none is shown for that reason.
+        """
+        return bool(
+            self.totals
+            and _BALANCE_WORDS.search(question)
+            and self.owners_named_in(question)
+        )
+
+    def _category_totals(self, asked: dict[str, str]) -> tuple[BalanceTotal, ...]:
+        return tuple(
             replace(total, label=self._category_label(total.category, asked))
             for total in self.totals
             if total.category is not None and total.category in asked
         )
-        if overall is not None and _ADDED_IN.search(text):
-            return (overall, *found)
-        return found
 
     def _without_names(self, question: str) -> str:
         # An account or owner name such as "Maple Investments LLC" is not a
@@ -239,6 +336,29 @@ class BalanceTable:
         return tuple(account for account, key in pairs if key in found)
 
 
+def _categories_starting(accounts: Iterable[AccountBalance]) -> dict[str, str]:
+    names = [word_run(account.name).strip() for account in accounts]
+    return {
+        category: label
+        for category, label, words in _CATEGORY_ASKED
+        if any(words.match(name) for name in names)
+    }
+
+
+def _owner_forms(owner: str) -> set[str]:
+    full = word_run(owner).strip()
+    first = full.split(" ")[0]
+    forms = {full, _OWNER_ENDING.sub("", full)}
+    if len(first) > 2 and first not in _NOT_A_NAME:  # noqa: PLR2004  # "of", "an"
+        forms.add(first)
+    # A form that is only a kind of money ("Retirement") is read as the kind.
+    return {
+        form
+        for form in forms
+        if form and not any(w.fullmatch(form) for _, _, w in _CATEGORY_ASKED)
+    }
+
+
 def _categories_in(text: str) -> dict[str, str]:
     asked: dict[str, str] = {}
     for category, label, words in _CATEGORY_ASKED:
@@ -257,7 +377,8 @@ def word_run(text: str) -> str:
     Returns:
         str: For example ``" harbor brokerage "``.
     """
-    found: list[str] = _WORD.findall(text.lower())
+    # "John's IRA" is the account called "John IRA".
+    found: list[str] = _WORD.findall(_POSSESSIVE.sub("", text.lower()))
     return f" {' '.join(found)} "
 
 

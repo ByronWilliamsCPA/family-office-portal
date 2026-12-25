@@ -283,3 +283,18 @@ def test_links_hidden_inside_marks_are_still_removed() -> None:
     """Stripping marks must not let an address through."""
     out = answer_paragraphs("**https://evil.example/a** and `www.evil.example`")
     assert out == (f"{LINK_REMOVED} and {LINK_REMOVED}",)
+
+
+def test_a_tax_law_citation_does_not_credit_a_document_with_its_title() -> None:
+    """A tax-law entry and a family document can share an ordinary title."""
+    document = doc_result(
+        "a", title="Power of Attorney.pdf", document_date="2019-05-01"
+    )
+    law = tax_result("b", title="Power of Attorney")
+    answer = (
+        "A power of attorney lets someone act for you "
+        '(Tax law reference 4.4, "Power of Attorney").'
+    )
+    assert _named(answer, document, law) == [passage_label(law)]
+    cited = "See (Power of Attorney.pdf (May 1, 2019), page 3)."
+    assert passage_label(document) in _named(cited, document, law)

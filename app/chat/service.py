@@ -110,6 +110,8 @@ class ChatOutcome:
             each marked when the answer names it.
         balances (tuple[AccountBalance, ...]): Account figures from the table.
         totals (tuple[BalanceTotal, ...]): Totals that answer the question.
+        owner_named (bool): True when the question is about one owner, so no
+            total of all owners is shown and the page says where to look.
         notice (str | None): A plain note shown with the answer, for example
             that it was cut short.
         error (str | None): A plain error sentence instead of an answer.
@@ -124,6 +126,7 @@ class ChatOutcome:
     citations: tuple[Citation, ...] = ()
     balances: tuple[AccountBalance, ...] = ()
     totals: tuple[BalanceTotal, ...] = ()
+    owner_named: bool = False
     notice: str | None = None
     error: str | None = None
     service_down: bool = False
@@ -441,6 +444,7 @@ def _unanswered(
         error=message,
         balances=table.accounts_named_in(text),
         totals=table.totals_for(text),
+        owner_named=table.owner_total_asked(text),
         service_down=True,
         unstarted=unstarted,
     )
@@ -540,5 +544,6 @@ def _outcome(
         citations=citations(results, "\n".join(paragraphs)),
         balances=table.accounts_named_in(text, answer.text),
         totals=table.totals_for(text),
+        owner_named=table.owner_total_asked(text),
         notice=MSG_CUT_SHORT if answer.truncated else None,
     )

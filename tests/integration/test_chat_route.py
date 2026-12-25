@@ -1220,7 +1220,7 @@ async def test_a_cash_question_shows_the_cash_total_not_all_accounts(
     del model
     seed_balances(tmp_db_path)
     text = await _ask(client, "How much cash do we have?")
-    assert "Cash accounts: $2,500.00, as of October 1, 2026" in text
+    assert "All cash accounts: $2,500.00, as of October 1, 2026" in text
     assert "All US dollar accounts" not in text
 
 
@@ -1968,3 +1968,25 @@ async def test_the_panel_lets_a_429_sentence_show_and_keeps_the_question(
         page = (await ac.get("/")).text
     assert "htmx:before-swap" in page or "hx-on::before-swap" in page
     assert "429" in page
+
+
+@pytest.mark.usefixtures("chat_env", "searcher", "model")
+async def test_the_box_says_what_the_overall_total_leaves_out(
+    client: AsyncClient, tmp_db_path: Path
+) -> None:
+    """The same note as under the figure on Home and Finances."""
+    seed_balances(tmp_db_path)
+    text = await _ask(client, "How much are we worth?")
+    assert "All US dollar accounts:" in text
+    assert "The home, vehicles, and loans are not included yet." in text
+
+
+@pytest.mark.usefixtures("chat_env", "searcher", "model")
+async def test_an_owner_question_points_at_finances_instead_of_a_total(
+    client: AsyncClient, tmp_db_path: Path
+) -> None:
+    """No all-owner figure is put under a question about one owner."""
+    seed_balances(tmp_db_path)
+    text = await _ask(client, "How much does Maple Holdings have?")
+    assert "All US dollar accounts" not in text
+    assert "shows each owner&#39;s total" in text

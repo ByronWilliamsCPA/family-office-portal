@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Corrected
 
 - Two accounts with the same name are now both shown with an answer, each with its owner
+- A question about one person's or company's money is no longer answered with the total of every owner; the reply points to Finances
+- Wording that leaves a kind of money out, such as "not in retirement", no longer shows that kind as the figure
+- Asking for a total while naming an account keeps the total, "John's IRA" finds the account, and the bank, IRA, 401(k), pension and bitcoin are understood
+- The balance box says the home, vehicles and loans are not included, and long file names under an answer wrap
+- A tax-law entry with the same title as a family document no longer names the document as a source
+- When a question cannot be sent, the panel now says to open Home again, where an ended sign-in is noticed
 - A question about cash, investments, retirement, alternative investments or digital currency shows that total, not the total of all accounts; "including" one of them also shows the overall total, and "not counting" one leaves its total out
 - Sources are named and dated as on the Documents page, no longer link to a document the portal does not hold, and a section number in a family document no longer names a tax-law entry
 - Answers no longer show markdown symbols such as hash marks, double asterisks and backticks
