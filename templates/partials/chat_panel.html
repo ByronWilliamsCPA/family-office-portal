@@ -16,9 +16,13 @@
   {{ not_connected("Answers to questions") }}
   {% else %}
   <p class="text-slate-600">Ask about the family's documents, accounts, or tax rules. Answers are educational, not legal or tax advice.</p>
+  {% endif %}
+  {# Outside the check: a plain post made just as search was switched off
+     still has a reply, and balances, to show. #}
   <div id="chat-turns" aria-live="polite">
     {% if chat_outcome %}{% with outcome = chat_outcome %}{% include "partials/chat_turn.html" %}{% endwith %}{% endif %}
   </div>
+  {% if chat.connected %}
   <p id="chat-problem" class="mt-4 text-amber-800" role="alert" hidden>The question could not be sent or answered. Your question is still in the box. If you added a picture, check that it is under 10 MB, then try again.</p>
   <form class="mt-4 space-y-3" method="post" action="/chat/ask#chat-heading" enctype="multipart/form-data"
         hx-post="/chat/ask" hx-encoding="multipart/form-data" hx-target="#chat-turns" hx-swap="beforeend"

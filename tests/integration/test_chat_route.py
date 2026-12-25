@@ -298,6 +298,28 @@ async def test_search_switched_off_after_the_page_loaded_is_not_counted(
     assert limiter.in_flight_count == 0
 
 
+@pytest.mark.usefixtures("chat_env", "model")
+async def test_a_plain_post_still_gets_the_reply_once_search_is_off(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, tmp_db_path: Path
+) -> None:
+    """Without JavaScript the reply is a whole page, and it must be on it."""
+    seed_balances(tmp_db_path)
+    monkeypatch.delenv("EMBED_BASE_URL")
+    monkeypatch.delenv("QDRANT_URL")
+    question = "What is the balance of Main Checking?"
+    async with client as ac:
+        response = await ac.post("/chat/ask", data={"question": question})
+    text = response.text
+    assert response.status_code == 200
+    assert "Not connected yet. Answers to questions will appear" in text
+    assert f"You asked: {question}" in text
+    assert MSG_SEARCH_OFF in text
+    assert "Main Checking: $2,500.00, as of October 1, 2026" in text
+    assert 'href="/finances"' in text
+    # Still no form, since another question would be refused too.
+    assert 'action="/chat/ask' not in text
+
+
 async def test_panel_says_not_connected_when_instructions_unreadable(
     client: AsyncClient, chat_env: Path
 ) -> None:
