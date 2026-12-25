@@ -36,11 +36,24 @@
     });
   }
 
+  var MONTHS = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+  ];
+
+  // "2026-10-05" becomes "Oct 5". The text is split rather than parsed: a
+  // bare date is read as midnight UTC, which shows as the day before in the
+  // United States.
+  function shortDay(day) {
+    var parts = String(day).split("-");
+    return MONTHS[Number(parts[1]) - 1] + " " + Number(parts[2]);
+  }
+
   holder.hidden = false;
   new Chart(canvas, {
     type: "line",
     data: {
-      labels: points.map(function (p) { return p.date; }),
+      labels: points.map(function (p) { return shortDay(p.date); }),
       datasets: [{
         data: points.map(function (p) { return Number(p.total); }),
         borderColor: "#1e293b",
@@ -53,6 +66,7 @@
     options: {
       animation: false,
       responsive: true,
+      maintainAspectRatio: false,
       plugins: {
         legend: { display: false },
         tooltip: {
@@ -61,9 +75,16 @@
           }
         }
       },
+      // Few, level, large labels: the table below holds every day.
       scales: {
+        x: {
+          grid: { display: false },
+          ticks: { maxTicksLimit: 6, maxRotation: 0, font: { size: 16 } }
+        },
         y: {
           ticks: {
+            maxTicksLimit: 5,
+            font: { size: 16 },
             callback: function (v) { return dollars(v); }
           }
         }

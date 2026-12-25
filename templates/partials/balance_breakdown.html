@@ -33,8 +33,10 @@
 <section class="bg-white rounded-xl border border-stone-200 p-6" aria-labelledby="trend-heading">
   <h2 id="trend-heading" class="text-xl font-semibold mb-3">The last {{ days }} days</h2>
   {% if chart %}
-  <div class="mb-4" data-trend-chart data-points='{{ chart_json }}' hidden>
-    <canvas aria-hidden="true" height="220"></canvas>
+  {# The box sets the height; without it the chart keeps its shape and grows
+     with the width until it fills the screen. #}
+  <div class="relative h-64 mb-4" data-trend-chart data-points='{{ chart_json }}' hidden>
+    <canvas aria-hidden="true"></canvas>
   </div>
   {% endif %}
   <details>
