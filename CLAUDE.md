@@ -266,6 +266,9 @@ Never implement password-based auth, OAuth flows, or session cookies.
   are limited to Admin.
 - A stale section must show the last cached value plus a "last updated [time]" label.
   Never show a blank section or an unhandled error to a primary user.
+- Never add a reassurance for a state the cache cannot support. Home says
+  "Nothing is due soon." only when entity data is fresh and everything with a
+  date or flag reports `current`.
 - `pp-security-master` is alpha-status. Treat its 500 responses as expected; surface
   as stale data, not as errors in user-visible templates. #ASSUME API contract unstable
 - Document preview and download are an exception to "never call a

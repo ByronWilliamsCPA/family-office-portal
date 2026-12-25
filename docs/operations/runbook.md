@@ -167,8 +167,19 @@ the only copies of the newest days. Do not delete them. Do not restore one as it
 is either: it lacks the history it was refused for. A later refused copy
 replaces an earlier one only when it holds everything in it.
 
+After restoring a good backup, the days recorded since it can be copied back from
+the latest refused copy, with the portal still stopped. Look at them first: this
+takes only the days after the newest one you restored.
+
+```bash
+sqlite3 "<data-dir>/<database-file>" "ATTACH '<backup-directory>/<name>.db.refused' AS refused;
+  INSERT INTO balances_daily SELECT * FROM refused.balances_daily
+  WHERE date > (SELECT MAX(date) FROM main.balances_daily);"
+```
+
 Today's figures can change until the day is over, so a same-day delivery never
-raises an alarm. If a wrong clock left a row dated in the future, delete the
+raises an alarm. For the same reason, one account lost or changed on the day a
+backup was made, while its provider keeps other accounts that day, is not noticed. If a wrong clock left a row dated in the future, delete the
 row, then move the backups that hold it out of the directory.
 
 Start-up also makes one copy of its own: before it upgrades the database schema

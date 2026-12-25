@@ -1,15 +1,24 @@
 {% extends "base.html" %}
 {% from "partials/freshness.html" import freshness %}
-{% from "partials/as_of.html" import as_of_note %}
+{% from "partials/as_of.html" import as_of_note, not_included_note %}
 {% from "partials/not_connected.html" import not_connected %}
 {% from "partials/status_label.html" import status_label %}
 {% from "partials/balance_breakdown.html" import held, trend, sources, chart_scripts %}
 {% block title %}Home - Family Office{% endblock %}
 {% block content %}
-<h1 class="text-3xl font-semibold mb-6">Welcome</h1>
-<div class="grid gap-6 md:grid-cols-2">
-  <section class="bg-white rounded-xl border border-stone-200 p-6 md:col-span-2" aria-labelledby="totals-heading">
-    <h2 id="totals-heading" class="text-xl font-semibold mb-2">What we own today</h2>
+<div class="flex flex-wrap items-center justify-between gap-x-6 mb-6">
+  <h1 class="text-3xl font-semibold">Welcome</h1>
+  {# The question box is below the figures, so say here that it exists. #}
+  {% if chat and chat.visible and chat.connected %}
+  <a class="inline-block py-2 text-blue-800 underline" href="#chat-heading">Ask a question</a>
+  {% endif %}
+</div>
+{# Most important first: the money and what is due, then new documents,
+   questions, and the detail behind the total. Each card keeps its own height,
+   so a long list does not stretch the total into a mostly empty box. #}
+<div class="grid grid-cols-1 gap-6 md:grid-cols-2 md:items-start">
+  <section class="bg-white rounded-xl border border-stone-200 p-6 min-w-0" aria-labelledby="totals-heading">
+    <h2 id="totals-heading" class="text-xl font-semibold mb-2">Total of our accounts</h2>
     {% if total_value is not none %}
     <p class="text-4xl font-semibold">{{ total_value | money }}</p>
     {% else %}
@@ -17,43 +26,59 @@
     {% endif %}
     {{ freshness(balances_updated, balances_stale) }}
     {{ as_of_note(oldest_as_of, as_of_stale, excluded_currency_count) }}
+    {% if total_value is not none %}{{ not_included_note() }}{% endif %}
   </section>
-  <div class="md:col-span-2 space-y-6">
-    {{ held(categories, people, companies, unknown_owners) }}
-    {{ trend(trend_rows, trend_json, trend_chart, trend_days) }}
-    {{ sources(sources_list) }}
-  </div>
-  {% if chat and chat.visible %}
-  {% include "partials/chat_panel.html" %}
-  {% endif %}
-  <section class="bg-white rounded-xl border border-stone-200 p-6" aria-labelledby="upcoming-heading">
+  <section class="bg-white rounded-xl border border-stone-200 p-6 min-w-0" aria-labelledby="upcoming-heading">
     <h2 id="upcoming-heading" class="text-xl font-semibold mb-3">Coming up</h2>
     {% if not connected.llc_manager %}
     {{ not_connected("Upcoming dates") }}
-    {% elif upcoming %}
-    <ul>
+    {% else %}
+    {% if nothing_due %}
+    <p class="text-slate-600">Nothing is due soon.</p>
+    {% elif not upcoming %}
+    <p class="text-slate-600">{% if dates_on_file %}This page cannot tell you what is due.{% else %}No due dates are on file, so this page cannot tell you what is due.{% endif %}</p>
+    {% endif %}
+    {% if upcoming %}
+    <ul class="divide-y divide-stone-200">
       {% for entity in upcoming %}
-      <li><a class="inline-block py-2 text-blue-800 underline" href="/entities/{{ entity['id'] }}">{{ entity['name'] }}</a>: {{ entity['next_date'] | friendly_date }}{% if entity['status_label'] %} {{ status_label(entity['status_label']) }}{% endif %}</li>
+      <li class="pb-2">
+        <a class="inline-block max-w-full break-words py-2 text-blue-800 underline" href="/entities/{{ entity['id'] }}">{{ entity['name'] }}</a>
+        <span class="flex flex-wrap items-center gap-3">{{ status_label(entity['status_label']) }}<span>{% if entity['next_date'] %}{{ entity['next_date'] | friendly_date }}{% else %}No date on file{% endif %}</span></span>
+      </li>
       {% endfor %}
     </ul>
-    {% else %}
-    <p class="text-slate-600">Nothing is due soon.</p>
+    {% if more_upcoming %}
+    <p><a class="inline-block py-2 text-blue-800 underline" href="/entities">See {{ more_upcoming }} more on the Entities page</a></p>
+    {% endif %}
+    {% endif %}
+    {{ freshness(entities_updated, entities_stale) }}
     {% endif %}
   </section>
-  <section class="bg-white rounded-xl border border-stone-200 p-6" aria-labelledby="recent-heading">
+  <section class="bg-white rounded-xl border border-stone-200 p-6 min-w-0 md:col-span-2" aria-labelledby="recent-heading">
     <h2 id="recent-heading" class="text-xl font-semibold mb-3">Recently added documents</h2>
     {% if not connected.llc_manager %}
     {{ not_connected("Documents") }}
-    {% elif recent_documents %}
+    {% else %}
+    {% if recent_documents %}
     <ul>
       {% for doc in recent_documents %}
-      <li><a class="inline-block py-2 text-blue-800 underline" href="{{ doc['id'] | document_url }}">{{ doc['name'] }}</a></li>
+      <li><a class="inline-block max-w-full break-words py-2 text-blue-800 underline" href="{{ doc['id'] | document_url }}">{{ doc['name'] }}</a></li>
       {% endfor %}
     </ul>
     {% else %}
     <p class="text-slate-600">No documents yet.</p>
     {% endif %}
+    {{ freshness(documents_updated, documents_stale) }}
+    {% endif %}
   </section>
+  {% if chat and chat.visible %}
+  {% include "partials/chat_panel.html" %}
+  {% endif %}
+  <div class="min-w-0 md:col-span-2 space-y-6">
+    {{ held(categories, people, companies, unknown_owners) }}
+    {{ trend(trend_rows, trend_json, trend_chart, trend_days, trend_changes) }}
+    {{ sources(sources_list) }}
+  </div>
 </div>
 {% endblock %}
 {% block scripts %}{{ chart_scripts(trend_chart) }}{% endblock %}

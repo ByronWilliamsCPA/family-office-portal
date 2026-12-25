@@ -152,7 +152,7 @@ def test_no_status_means_no_label() -> None:
         ("current", es.State.CURRENT, "Current"),
         ("due_soon", es.State.DUE_SOON, "Due within 60 days"),
         ("overdue", es.State.OVERDUE, "Overdue"),
-        ("unknown", es.State.NO_DATE, "No date on file"),
+        ("unknown", es.State.NO_DATE, "No upcoming date"),
     ],
 )
 def test_known_words_map_to_label_text(word: str, state: es.State, text: str) -> None:
@@ -321,3 +321,29 @@ def test_view_tolerates_a_row_without_the_status_column() -> None:
     """A mapping with no ``compliance_status`` key behaves as unreported."""
     view = es.entity_view({"id": "e1", "name": "X", "next_date": None}, TODAY)
     assert view["status_label"] is None
+
+
+@pytest.mark.parametrize("word", [None, "unknown", "current", "suspended"])
+def test_view_of_a_closed_entity_reads_inactive(word: str | None) -> None:
+    """A closed entity never looks live or as if its paperwork is missing."""
+    view = es.entity_view(_row(status="Inactive", compliance_status=word), TODAY)
+    assert view["status_label"] == es.StatusLabel(es.State.INACTIVE, "Inactive")
+
+
+@pytest.mark.parametrize(
+    ("word", "state"),
+    [("overdue", es.State.OVERDUE), ("due_soon", es.State.DUE_SOON)],
+)
+def test_view_of_a_closed_entity_keeps_a_filing_that_is_due(
+    word: str, state: es.State
+) -> None:
+    """A final filing still owed by a closed entity is never hidden."""
+    view = es.entity_view(_row(status="inactive", compliance_status=word), TODAY)
+    assert view["status_label"].state == state
+
+
+@pytest.mark.parametrize("status", [None, "", "active", "current"])
+def test_view_of_an_open_entity_keeps_its_label(status: str | None) -> None:
+    """Only the word inactive changes the label."""
+    view = es.entity_view(_row(status=status, compliance_status="unknown"), TODAY)
+    assert view["status_label"].state == es.State.NO_DATE

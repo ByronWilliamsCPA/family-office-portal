@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "partials/freshness.html" import freshness %}
-{% from "partials/as_of.html" import as_of_note %}
+{% from "partials/as_of.html" import as_of_note, not_included_note %}
 {% from "partials/balance_breakdown.html" import held, trend, sources, cash, chart_scripts %}
 {% block title %}Finances - Family Office{% endblock %}
 {% block content %}
@@ -14,11 +14,11 @@
   {% endif %}
   {{ freshness(balances_updated, balances_stale) }}
   {{ as_of_note(oldest_as_of, as_of_stale, excluded_currency_count) }}
-  <p class="text-base text-slate-500 mt-2">The home, vehicles, and loans are not included yet.</p>
+  {{ not_included_note() }}
 </section>
 <div class="space-y-6 mb-6">
   {{ held(categories, people, companies, unknown_owners) }}
-  {{ trend(trend_rows, trend_json, trend_chart, trend_days) }}
+  {{ trend(trend_rows, trend_json, trend_chart, trend_days, trend_changes) }}
   {{ cash(cash_accounts) }}
   {{ sources(sources_list) }}
   {% if is_admin %}

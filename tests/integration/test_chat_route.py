@@ -334,7 +334,7 @@ async def test_without_htmx_the_home_page_comes_back(
         response = await ac.post("/chat/ask", data={"question": QUESTION})
     assert response.status_code == 200
     assert "<html" in response.text
-    assert "What we own today" in response.text
+    assert "Total of our accounts" in response.text
     assert "Plain page answer." in response.text
 
 

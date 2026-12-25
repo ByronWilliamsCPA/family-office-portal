@@ -59,7 +59,7 @@ PAGES: tuple[PageSpec, ...] = (
         "home",
         "/",
         "Welcome",
-        ("What we own today", "$1,685,000", "Coming up", "Example Family Trust"),
+        ("Total of our accounts", "$1,685,000", "Coming up", "Example Family Trust"),
     ),
     PageSpec(
         "documents-folders",
@@ -107,7 +107,6 @@ PAGES: tuple[PageSpec, ...] = (
             "Due within 60 days",
             "Overdue",
             "Current",
-            "No date on file",
             "Not available",
         ),
     ),
@@ -374,7 +373,7 @@ def test_back_button_after_a_navigation_link(
     cp.page.go_back()
     expect(cp.page).to_have_url(f"{portal.base_url}/")
     expect(cp.page.locator("h1")).to_have_text("Welcome")
-    expect(cp.page.locator("main")).to_contain_text("What we own today")
+    expect(cp.page.locator("main")).to_contain_text("Total of our accounts")
 
 
 def test_back_button_after_opening_an_entity(

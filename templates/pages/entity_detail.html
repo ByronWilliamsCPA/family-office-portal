@@ -1,22 +1,26 @@
 {% extends "base.html" %}
+{% from "partials/freshness.html" import freshness %}
 {% from "partials/status_label.html" import status_label %}
 {% block title %}{{ entity['name'] }} - Family Office{% endblock %}
 {% block content %}
 <p class="mb-2"><a class="inline-block py-2 text-blue-800 underline" href="/entities">Back to all entities</a></p>
-<h1 class="text-3xl font-semibold mb-4">{{ entity['name'] }}</h1>
-<dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white rounded-xl border border-stone-200 p-6 mb-6">
+<h1 class="text-3xl font-semibold mb-2">{{ entity['name'] }}</h1>
+{{ freshness(entities_updated, entities_stale) }}
+<dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white rounded-xl border border-stone-200 p-6 mt-4 mb-6">
   {% if entity['type'] %}<div><dt class="text-slate-500">Type</dt><dd>{{ entity['type'] | entity_type }}</dd></div>{% endif %}
   {% if entity['state'] %}<div><dt class="text-slate-500">State</dt><dd>{{ entity['state'] }}</dd></div>{% endif %}
   {% if entity['status'] %}<div><dt class="text-slate-500">Status</dt><dd>{{ entity['status'] | title }}</dd></div>{% endif %}
-  {% if entity['status_label'] %}<div><dt class="text-slate-500">Compliance</dt><dd>{{ status_label(entity['status_label']) }}</dd></div>{% endif %}
+  {% if entity['agent'] %}<div><dt class="text-slate-500">Registered agent</dt><dd>{{ entity['agent'] }}</dd></div>{% endif %}
+  {# A closed entity is already named as such under Status. #}
+  {% if entity['status_label'] and entity['status_label'].state.value != 'inactive' %}<div><dt class="text-slate-500">Compliance</dt><dd>{{ status_label(entity['status_label']) }}</dd></div>{% endif %}
   {% if entity['next_date'] %}<div><dt class="text-slate-500">Next date</dt><dd>{{ entity['next_date'] | friendly_date }}</dd></div>{% endif %}
 </dl>
 <h2 class="text-xl font-semibold mb-3">Documents</h2>
 {% if documents %}
 <ul class="divide-y divide-stone-200 bg-white rounded-xl border border-stone-200">
   {% for doc in documents %}
-  <li class="px-5 py-2 flex justify-between gap-4">
-    <a class="inline-block py-2 text-blue-800 underline" href="{{ doc['id'] | document_url }}">{{ doc['name'] }}</a>
+  <li class="px-5 py-2 flex flex-wrap justify-between gap-x-4">
+    <a class="min-w-0 grow basis-56 break-words py-2 text-blue-800 underline" href="{{ doc['id'] | document_url }}">{{ doc['name'] }}</a>
     <a class="inline-block py-2 text-blue-800 underline" href="{{ doc['id'] | document_url('download') }}">Download</a>
   </li>
   {% endfor %}
@@ -24,4 +28,5 @@
 {% else %}
 <p class="text-slate-600">No documents for this entity yet.</p>
 {% endif %}
+<div class="mt-2">{{ freshness(documents_updated, documents_stale) }}</div>
 {% endblock %}

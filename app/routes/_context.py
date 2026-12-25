@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from datetime import date
+from itertools import pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
@@ -14,7 +15,7 @@ from app.balances import from_cents
 from app.chat.service import chat_panel_state
 from app.config import local_today
 from app.db import get_connection
-from app.entity_status import entity_view
+from app.entity_status import State, entity_view, is_closed
 from app.models import MANUAL_MARK_SOURCE
 
 if TYPE_CHECKING:
@@ -195,6 +196,18 @@ PEOPLE_KINDS = frozenset({"individual", "household"})
 _MIN_CHART_POINTS = 2
 
 
+def is_person(row: Any) -> bool:  # noqa: ANN401  # sqlite3.Row or mapping
+    """Return True for a person or a household: an owner, not an entity.
+
+    Args:
+        row (Any): Entity row or view with a ``type`` column.
+
+    Returns:
+        bool: True when the type is one of ``PEOPLE_KINDS``.
+    """
+    return str(row["type"] or "").strip().lower() in PEOPLE_KINDS
+
+
 def source_label(source: str) -> str:
     """Return a plain-English name for a balance feed.
 
@@ -228,6 +241,43 @@ def _trend_json(points: list[cache.TrendPoint]) -> str:
     )
 
 
+async def _account_list_changes(points: list[cache.TrendPoint]) -> list[str]:
+    """Return the trend days whose accounts differ from the recorded day before.
+
+    A provider connected part way through, or an account closed, moves the
+    total by its whole balance. The page says so instead of restating history.
+
+    #ASSUME: financial: two days cover the same money when they hold the same
+    USD account ids; an account that comes back under a new id reads as a
+    change, which is the cautious reading.
+    #VERIFY: with the first real delivery from each provider, confirm that
+    account ids stay the same from one day to the next.
+
+    Args:
+        points (list[cache.TrendPoint]): The trend as shown, oldest first.
+
+    Returns:
+        list[str]: Days of change, ``YYYY-MM-DD``, oldest first.
+    """
+    if not points:
+        return []
+    async with get_connection() as conn:
+        cursor = await conn.execute(
+            "SELECT date, account_id FROM balances_daily "
+            "WHERE currency = 'USD' AND date >= ? AND date <= ?",
+            (points[0].date, points[-1].date),
+        )
+        rows = await cursor.fetchall()
+    accounts: dict[str, set[str]] = {}
+    for row in rows:
+        accounts.setdefault(str(row["date"]), set()).add(str(row["account_id"]))
+    return [
+        later
+        for earlier, later in pairwise(sorted(accounts))
+        if accounts[earlier] != accounts[later]
+    ]
+
+
 async def balance_breakdown() -> dict[str, Any]:
     """Return template values for the category, entity, trend and source blocks.
 
@@ -240,7 +290,8 @@ async def balance_breakdown() -> dict[str, Any]:
         dict[str, Any]: ``categories``, ``people``, ``companies``,
         ``unknown_owners``, ``trend_rows`` (newest first), ``trend_json``
         (oldest first), ``trend_chart`` (True when at least two days exist),
-        ``trend_days``, ``sources_list`` and ``cash_accounts``.
+        ``trend_days``, ``trend_changes`` (days the list of accounts changed),
+        ``sources_list`` and ``cash_accounts``.
     """
     entities = await cache.get_balance_totals_by_entity()
     trend = await cache.get_daily_totals()
@@ -262,6 +313,7 @@ async def balance_breakdown() -> dict[str, Any]:
         "trend_json": _trend_json(trend),
         "trend_chart": len(trend) >= _MIN_CHART_POINTS,
         "trend_days": cache.TREND_DAYS,
+        "trend_changes": await _account_list_changes(trend),
         "sources_list": sources,
         "cash_accounts": await cache.get_cash_accounts(),
     }
@@ -269,6 +321,94 @@ async def balance_breakdown() -> dict[str, Any]:
 
 _UPCOMING_LIMIT = 5
 _RECENT_LIMIT = 5
+
+# Listed under Coming up even without a date: something is waiting.
+_NEEDS_ATTENTION = frozenset({State.OVERDUE, State.DUE_SOON})
+
+
+def _state(view: dict[str, Any]) -> State | None:
+    """Return the state of an entity view's status label, if it has one."""
+    label = view["status_label"]
+    return None if label is None else label.state
+
+
+def _urgency(view: dict[str, Any]) -> tuple[int, str]:
+    """Sort key: overdue, then due soon with no date, then everything by date.
+
+    An empty date sorts before any date, so an overdue entity with no date
+    leads the list instead of falling off the end of it.
+    """
+    next_date = str(view["next_date"] or "")
+    state = _state(view)
+    if state is State.OVERDUE:
+        return (0, next_date)
+    if state is State.DUE_SOON and not next_date:
+        return (1, next_date)
+    return (2, next_date)
+
+
+def _is_waiting(view: dict[str, Any]) -> bool:
+    """Return True when an entity view has a date or a status asking for action.
+
+    A closed entity that owes nothing reads as inactive, and its old date is
+    not something coming up.
+    """
+    state = _state(view)
+    if state is State.INACTIVE:
+        return False
+    return bool(view["next_date"]) or state in _NEEDS_ATTENTION
+
+
+# #ASSUME: external resource: llc-manager reports "current" only when nothing
+# is due within its 60 day window, so "current" on every open entity is the one
+# ground for telling the family that nothing is due.
+# #VERIFY: confirm against llc-manager's compliance service before this is
+# relied on (see ``app.entity_status``).
+def coming_up(
+    views: list[dict[str, Any]], *, stale: bool
+) -> tuple[list[dict[str, Any]], bool]:
+    """Pick the Coming up entries and say whether nothing is due soon.
+
+    People are never listed, but one with something waiting still counts: the
+    page must not say nothing is due while their own page says otherwise.
+
+    Args:
+        views (list[dict[str, Any]]): Every entity view, people included.
+        stale (bool): True when the entity data is older than its threshold.
+
+    Returns:
+        tuple[list[dict[str, Any]], bool]: The entities with a date, or overdue
+        or due soon without one, most urgent first; and True only when the
+        data is fresh, every open entity reports current, and so does
+        everyone and everything with something waiting.
+    """
+    waiting = [v for v in views if _is_waiting(v)]
+    listed = sorted((v for v in waiting if not is_person(v)), key=_urgency)
+    open_views = [v for v in views if not is_person(v) and not is_closed(v)]
+    nothing_due = (
+        not stale
+        and bool(open_views)
+        and all(_state(v) is State.CURRENT for v in (*open_views, *waiting))
+    )
+    return listed, nothing_due
+
+
+async def list_freshness() -> dict[str, Any]:
+    """Return how old the entity and document lists are, for pages with both.
+
+    Call this before reading the rows: a refresh landing between the two reads
+    can then only make new rows look old, never old rows look new.
+
+    Returns:
+        dict[str, Any]: ``entities_updated``, ``entities_stale``,
+        ``documents_updated`` and ``documents_stale``.
+    """
+    values: dict[str, Any] = {}
+    for dataset in ("entities", "documents"):
+        state = await freshness(dataset)
+        values[f"{dataset}_updated"] = state["updated"]
+        values[f"{dataset}_stale"] = state["stale"]
+    return values
 
 
 async def home_context(request: Request) -> dict[str, Any]:
@@ -280,18 +420,24 @@ async def home_context(request: Request) -> dict[str, Any]:
     Returns:
         dict[str, Any]: Template values for ``pages/home.html``.
     """
-    entities = [entity_view(row) for row in await cache.get_entities()]
-    upcoming = sorted(
-        (e for e in entities if e["next_date"]),
-        key=lambda e: str(e["next_date"]),
-    )[:_UPCOMING_LIMIT]
+    lists = await list_freshness()
+    views = [entity_view(row) for row in await cache.get_entities()]
+    upcoming, nothing_due = coming_up(views, stale=lists["entities_stale"])
     admin = include_confidential(request)
     documents = await cache.get_documents(include_confidential=admin)
     recent = sorted(documents, key=lambda d: str(d["added_at"] or ""), reverse=True)[
         :_RECENT_LIMIT
     ]
     return {
-        "upcoming": upcoming,
+        "upcoming": upcoming[:_UPCOMING_LIMIT],
+        "more_upcoming": len(upcoming[_UPCOMING_LIMIT:]),
+        "nothing_due": nothing_due,
+        # Includes dates that Coming up does not list, so the page never says
+        # there are none while a person's or closed entity's page shows one.
+        "dates_on_file": any(
+            v["next_date"] or _state(v) in _NEEDS_ATTENTION for v in views
+        ),
+        **lists,
         "recent_documents": recent,
         "chat": await chat_panel_state(is_admin=is_admin(request)),
         **(await balances_summary()),

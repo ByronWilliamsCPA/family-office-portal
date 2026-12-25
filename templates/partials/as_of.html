@@ -8,3 +8,9 @@
 <p class="text-base text-slate-500">{% if excluded == 1 %}1 account in another currency{% else %}{{ excluded }} accounts in other currencies{% endif %} not included.</p>
 {% endif %}
 {%- endmacro %}
+
+{#- Said under the account total on Home and Finances, so the figure is never
+    read as everything the family owns. -#}
+{% macro not_included_note() -%}
+<p class="text-base text-slate-500 mt-2">The home, vehicles, and loans are not included yet.</p>
+{%- endmacro %}

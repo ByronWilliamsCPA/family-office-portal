@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Corrected
 
+- Home no longer says "Nothing is due soon." when it has no due dates or statuses to base that on, or while a person or household is overdue or due soon; overdue entities with no date are now listed, first
+- Home's "Coming up" and "Recently added documents", and the entity page, now say when their data was last updated
+- People and households are no longer listed as entities, and a closed entity reads "Inactive" instead of looking live
+- "Coming up" no longer drops entries beyond the fifth without saying so
+- Home and the entity page reflow at 320 pixels and at large zoom without sideways scrolling or squeezed file names
 - The production image now carries its own time zone data (`tzdata`). Without it, a base image lacking zone files would have made `DISPLAY_TIMEZONE` fall back to UTC, with every time hours off and the balance history dated by the UTC day. The image build checks this
 - Every way a page can fail now shows a portal page with the navigation and one plain sentence (`app/errors.py`, `templates/pages/error.html`): an unexpected error (was the bare text "Internal Server Error", and without the security headers), an old or mistyped link (was raw validation JSON), and a document that cannot be fetched right now (was one line of text with no way back). Admin and API callers still get JSON, and an HTMX request gets one line of text because HTMX shows nothing on an error status
 - One unreadable value from a backend no longer takes a whole page down. A document date that is not a date is stored as missing, and a holding or coin value that is not a finite number is stored as missing and shown as "Not available"; the field name is logged, never the value. Rows already cached with such a value are tolerated too
@@ -24,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The entity page shows the registered agent when one is on file
+- Under the 90 day trend on Home and Finances, a sentence says when the list of accounts changed, so a newly connected or closed account is not read as a gain or loss
+- Home has an "Ask a question" link beside the heading that jumps to the question box
 - Backup command, `python -m app.backup <directory> [--keep N]` (keeps 30 by default), for the deployment to run once a day. It makes a consistent copy while the portal runs, checks it, and only then deletes the oldest copies. If a figure for a past day, or a whole provider on any day, that a kept backup holds is missing or changed, the copy is set aside as `*.db.refused`, no backup is deleted and the command exits 1; it also deletes nothing when an older backup cannot be read, a backup is dated in the future, or another run is still going. Start-up also copies an existing database to `<file>.before-upgrade-from-v<number>` before it upgrades the schema, and stops without changing anything if that copy cannot be made
 - A `vX.Y.Z` tag now builds, signs and publishes an image tagged with that version only, after checking that it matches `pyproject.toml`. The runbook has the release steps. No tag has been made yet
 - Browser checks for every page at 1366x768 (sideways scrolling, clipped text, tap targets), and a test that every page is built from a full cache (500 documents) within the one second target
@@ -93,6 +101,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Home shows the account total beside "Coming up" first, then recent documents, the question box, and the detail behind the total. The total is called "Total of our accounts" on Home and Finances and says the home, vehicles and loans are not included
+- The entity status "No date on file" now reads "No upcoming date"
+- The trend chart is shorter, with short month and day labels in larger type
 - CI: editing a pull request's title or description no longer cancels a running "PR Validation" run (the cancelled run reported failed checks)
 - The production image now ships compiled Python bytecode. The container never writes it, so each start, backup and indexer run compiled the code again
 - **BREAKING**: each backend is now an optional pair, `BACKEND_<NAME>_URL` plus `BACKEND_<NAME>_API_KEY`, for `LLC_MANAGER`, `PP_SECURITY`, `XERO_CRYPTO` and a new `DATA_INGESTOR` (settings and startup checks only; no client calls it yet). `BACKEND_FAMILY_OFFICE_URL` is removed: it was required but never read. A URL set with an unset, empty or whitespace key now stops startup with an error naming the key variable, where it used to start and send requests with no `X-API-Key` header; the refresh client can no longer send a request without that header. A key with no URL is allowed and logged at info level. A backend with no URL is "not connected": its refresh jobs skip with one log line and no outbound call, and its pages show "Not connected yet" (ADR-003 amendment 2026-09-30). `AUTHENTIK_JWT_SECRET`, `AUTHENTIK_ISSUER`, `AUTHENTIK_AUDIENCE` and `SQLITE_PATH` stay required
