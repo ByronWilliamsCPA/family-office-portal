@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from datetime import date
+from itertools import pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
@@ -240,6 +241,43 @@ def _trend_json(points: list[cache.TrendPoint]) -> str:
     )
 
 
+async def _account_list_changes(points: list[cache.TrendPoint]) -> list[str]:
+    """Return the trend days whose accounts differ from the recorded day before.
+
+    A provider connected part way through, or an account closed, moves the
+    total by its whole balance. The page says so instead of restating history.
+
+    #ASSUME: financial: two days cover the same money when they hold the same
+    USD account ids; an account that comes back under a new id reads as a
+    change, which is the cautious reading.
+    #VERIFY: with the first real delivery from each provider, confirm that
+    account ids stay the same from one day to the next.
+
+    Args:
+        points (list[cache.TrendPoint]): The trend as shown, oldest first.
+
+    Returns:
+        list[str]: Days of change, ``YYYY-MM-DD``, oldest first.
+    """
+    if not points:
+        return []
+    async with get_connection() as conn:
+        cursor = await conn.execute(
+            "SELECT date, account_id FROM balances_daily "
+            "WHERE currency = 'USD' AND date >= ? AND date <= ?",
+            (points[0].date, points[-1].date),
+        )
+        rows = await cursor.fetchall()
+    accounts: dict[str, set[str]] = {}
+    for row in rows:
+        accounts.setdefault(str(row["date"]), set()).add(str(row["account_id"]))
+    return [
+        later
+        for earlier, later in pairwise(sorted(accounts))
+        if accounts[earlier] != accounts[later]
+    ]
+
+
 async def balance_breakdown() -> dict[str, Any]:
     """Return template values for the category, entity, trend and source blocks.
 
@@ -252,7 +290,8 @@ async def balance_breakdown() -> dict[str, Any]:
         dict[str, Any]: ``categories``, ``people``, ``companies``,
         ``unknown_owners``, ``trend_rows`` (newest first), ``trend_json``
         (oldest first), ``trend_chart`` (True when at least two days exist),
-        ``trend_days``, ``sources_list`` and ``cash_accounts``.
+        ``trend_days``, ``trend_changes`` (days the list of accounts changed),
+        ``sources_list`` and ``cash_accounts``.
     """
     entities = await cache.get_balance_totals_by_entity()
     trend = await cache.get_daily_totals()
@@ -274,6 +313,7 @@ async def balance_breakdown() -> dict[str, Any]:
         "trend_json": _trend_json(trend),
         "trend_chart": len(trend) >= _MIN_CHART_POINTS,
         "trend_days": cache.TREND_DAYS,
+        "trend_changes": await _account_list_changes(trend),
         "sources_list": sources,
         "cash_accounts": await cache.get_cash_accounts(),
     }

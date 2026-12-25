@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "partials/freshness.html" import freshness %}
-{% from "partials/as_of.html" import as_of_note %}
+{% from "partials/as_of.html" import as_of_note, not_included_note %}
 {% from "partials/not_connected.html" import not_connected %}
 {% from "partials/status_label.html" import status_label %}
 {% from "partials/balance_breakdown.html" import held, trend, sources, chart_scripts %}
@@ -9,7 +9,7 @@
 <h1 class="text-3xl font-semibold mb-6">Welcome</h1>
 <div class="grid gap-6 md:grid-cols-2">
   <section class="bg-white rounded-xl border border-stone-200 p-6 md:col-span-2" aria-labelledby="totals-heading">
-    <h2 id="totals-heading" class="text-xl font-semibold mb-2">What we own today</h2>
+    <h2 id="totals-heading" class="text-xl font-semibold mb-2">Total of our accounts</h2>
     {% if total_value is not none %}
     <p class="text-4xl font-semibold">{{ total_value | money }}</p>
     {% else %}
@@ -17,10 +17,11 @@
     {% endif %}
     {{ freshness(balances_updated, balances_stale) }}
     {{ as_of_note(oldest_as_of, as_of_stale, excluded_currency_count) }}
+    {% if total_value is not none %}{{ not_included_note() }}{% endif %}
   </section>
   <div class="md:col-span-2 space-y-6">
     {{ held(categories, people, companies, unknown_owners) }}
-    {{ trend(trend_rows, trend_json, trend_chart, trend_days) }}
+    {{ trend(trend_rows, trend_json, trend_chart, trend_days, trend_changes) }}
     {{ sources(sources_list) }}
   </div>
   {% if chat and chat.visible %}

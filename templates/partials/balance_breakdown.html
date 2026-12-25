@@ -28,7 +28,7 @@
 {% endif %}
 {%- endmacro %}
 
-{% macro trend(points, chart_json, chart, days) -%}
+{% macro trend(points, chart_json, chart, days, changes) -%}
 {% if points %}
 <section class="bg-white rounded-xl border border-stone-200 p-6" aria-labelledby="trend-heading">
   <h2 id="trend-heading" class="text-xl font-semibold mb-3">The last {{ days }} days</h2>
@@ -55,6 +55,9 @@
       </tbody>
     </table>
   </details>
+  {% if changes %}
+  <p class="text-slate-600 mt-2">The list of accounts changed {% if changes | length == 1 %}on {{ changes[-1] | friendly_date }}, so totals before and after that day{% else %}{{ changes | length }} times, most recently on {{ changes[-1] | friendly_date }}, so totals before and after those days{% endif %} do not cover the same accounts.</p>
+  {% endif %}
 </section>
 {% endif %}
 {%- endmacro %}

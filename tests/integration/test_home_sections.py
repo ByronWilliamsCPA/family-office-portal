@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from app.config import local_today
+from app.templating import friendly_date
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -364,3 +365,62 @@ async def test_registered_agent_shows_only_when_known(
     assert "Registered agent" in html
     assert "Example Agents Inc" in html
     assert "Registered agent" not in await _html(client, f"/entities/{unknown}")
+
+
+# --------------------------------------------------------------------------- #
+# The account total and its history
+# --------------------------------------------------------------------------- #
+
+
+async def test_total_has_one_name_and_one_note_on_both_pages(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """Home and Finances name the figure alike and both say what is left out."""
+    _account(db, "xero:a", None)
+    for path, heading in (("/", "totals-heading"), ("/finances", "nw-heading")):
+        section = _section(await _html(client, path), heading)
+        assert "Total of our accounts" in section, path
+        assert "$5,000" in section, path
+        assert NOT_INCLUDED in section, path
+
+
+@pytest.mark.parametrize("path", ["/", "/finances"])
+async def test_trend_says_when_the_list_of_accounts_changed(
+    client: httpx.AsyncClient, db: Path, path: str
+) -> None:
+    """A jump from a newly connected account comes with a plain sentence."""
+    _history(db, 3, "pp:a")
+    _history(db, 2, "pp:a")
+    _history(db, 1, "pp:a", "xero:b")
+    _history(db, 0, "pp:a", "xero:b")
+    section = _words(_section(await _html(client, path), "trend-heading"))
+    changed = friendly_date(_day(-1))
+    assert (
+        f"The list of accounts changed on {changed}, so totals before and after "
+        "that day do not cover the same accounts." in section
+    )
+
+
+async def test_trend_counts_several_account_changes(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """Several changes give a count and the latest day, not a list of dates."""
+    _history(db, 30, "pp:a")
+    _history(db, 20, "pp:a", "xero:b")
+    _history(db, 10, "xero:b")
+    section = _words(_section(await _html(client, "/finances"), "trend-heading"))
+    changed = friendly_date(_day(-10))
+    assert (
+        f"The list of accounts changed 2 times, most recently on {changed}, so "
+        "totals before and after those days do not cover the same accounts." in section
+    )
+
+
+async def test_trend_has_no_note_while_the_accounts_stay_the_same(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """A change in value alone, or in a currency left out, needs no sentence."""
+    _history(db, 2, "pp:a", cents=100)
+    _history(db, 1, "pp:a", cents=900_000)
+    _history(db, 1, "pp:euro", currency="EUR")
+    assert ACCOUNTS_CHANGED not in await _html(client, "/finances")
