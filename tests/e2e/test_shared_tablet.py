@@ -13,7 +13,7 @@ import re
 from typing import TYPE_CHECKING
 
 import pytest
-from playwright.sync_api import expect
+from playwright.sync_api import Error, expect
 
 from tests.e2e.conftest import VIEWPORT
 
@@ -129,6 +129,37 @@ def test_back_after_sign_out_shows_no_balances(
     expect(page).to_have_url(f"{portal.base_url}/")
     expect(page.locator("body")).not_to_contain_text(TOTAL)
     expect(page.locator("body")).not_to_contain_text("Signed in as")
+
+
+def test_back_to_an_answer_without_javascript_keeps_no_copy(
+    browser: Browser, portal: PortalServer
+) -> None:
+    """The browser offers to send the question again; a second Back is Home.
+
+    With JavaScript off the answer is a page reached by posting the form. No
+    copy of it is kept, so this is what Back can do, and it must not trap.
+    """
+    context = browser.new_context(
+        viewport=VIEWPORT,
+        java_script_enabled=False,
+        extra_http_headers={"X-authentik-jwt": portal.token(admin=False)},
+    )
+    try:
+        page = context.new_page()
+        page.goto(f"{portal.base_url}/")
+        page.get_by_label("Your question").fill("Made up question?")
+        page.get_by_role("button", name="Ask").click()
+        expect(page).to_have_url(f"{portal.base_url}/chat/ask")
+        page.goto(f"{portal.base_url}/finances")
+
+        with pytest.raises(Error, match="ERR_CACHE_MISS"):
+            page.go_back()
+        expect(page).to_have_url(re.compile(r"^chrome-error:"))
+        page.go_back()
+        expect(page).to_have_url(f"{portal.base_url}/")
+        expect(page.locator("main")).to_contain_text(TOTAL)
+    finally:
+        context.close()
 
 
 # --------------------------------------------------------------------------- #

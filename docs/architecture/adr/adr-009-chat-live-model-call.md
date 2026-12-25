@@ -78,7 +78,12 @@ answer. Earlier answers live only in the page; nothing is stored. Roles the
 flag does not allow get 404 from the route and no panel.
 
 > Amendment 2026-12-25: pages are sent with `Cache-Control: private, no-store`
-> (ADR-005), so earlier answers do not come back after leaving Home.
+> (ADR-005), so earlier answers do not come back after leaving Home. With
+> JavaScript off the answer is a page reached by posting the form, so Back to it
+> shows the browser's own prompt to send the question again (in Chromium,
+> `ERR_CACHE_MISS`), not the portal; a second Back reaches Home, and sending
+> again asks the model again. Accepted: the other choice is a kept copy of
+> balances and the answer on a shared tablet.
 
 ### The prompt
 
