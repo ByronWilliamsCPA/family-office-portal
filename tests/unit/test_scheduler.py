@@ -894,7 +894,7 @@ def test_refresh_documents_known_categories_log_nothing(
 @pytest.mark.parametrize(
     ("value", "stored"),
     [
-        ("2024-05-01", "2024-05-01"),
+        ("lease", "lease"),
         (20240501, "20240501"),
         (None, None),
         (True, None),
@@ -910,6 +910,27 @@ def test_refresh_documents_optional_fields_store_scalars_only(
 
     # noqa
     """
+    _refresh_documents_with([_contract_document(document_type=value)])
+    with closing(sqlite3.connect(initialized_db)) as conn:
+        row = conn.execute("SELECT document_type FROM documents").fetchone()
+    assert row == (stored,)
+
+
+@pytest.mark.parametrize(
+    ("value", "stored"),
+    [
+        ("2024-05-01", "2024-05-01"),
+        ("2024-05-01T09:30:00Z", "2024-05-01"),
+        ("May 2024", None),
+        (20240501, None),
+        (None, None),
+    ],
+    ids=["date", "timestamp", "words", "number", "null"],
+)
+def test_refresh_documents_stores_only_a_real_date(
+    initialized_db: Path, value: object, stored: str | None
+) -> None:
+    """A document date is stored as a plain date, or left out."""
     _refresh_documents_with([_contract_document(document_date=value)])
     with closing(sqlite3.connect(initialized_db)) as conn:
         row = conn.execute("SELECT document_date FROM documents").fetchone()

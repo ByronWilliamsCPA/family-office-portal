@@ -256,7 +256,7 @@
           ],
           "name": "Ask a question (HTMX partial, or the Home page without HTMX)",
           "request": {
-            "description": "Answer one question with citations and balances from the table.\n\nAuthentication: Admin, or Viewer when ``CHAT_ENABLED_FOR`` is ``all``.\n\nArgs:\n    request (Request): Current request; the form carries ``question`` and\n        an optional ``image``.\n\nReturns:\n    Response: The answer fragment for HTMX, else the Home page.\n\nRaises:\n    HTTPException: 404 when chat is not enabled for the caller's role,\n        403 for a cross-site post, 413 when the body is over\n        ``MAX_BODY_BYTES``.",
+            "description": "Answer one question with citations and balances from the table.\n\nAuthentication: Admin, or Viewer when ``CHAT_ENABLED_FOR`` is ``all``.\n\nArgs:\n    request (Request): Current request; the form carries ``question`` and\n        an optional ``image``.\n\nReturns:\n    Response: The answer fragment for HTMX, else the Home page.\n\nRaises:\n    HTTPException: 404 when chat is not enabled for the caller's role,\n        403 for a cross-site post, 413 when the body is over\n        ``MAX_BODY_BYTES``. A question turned away by the per-user limit\n        is returned as a 429 response, not raised.",
             "header": [
               {
                 "key": "X-authentik-jwt",
@@ -402,7 +402,7 @@
           ],
           "name": "Search documents by name (HTMX partial)",
           "request": {
-            "description": "Return the search results fragment used by the Documents page.\n\nWhen the document service is not connected the fragment says so, as the\nfull page does, instead of listing links that could only answer 503.\n\nArgs:\n    request (Request): Current request.\n    q (RequiredSearch): Text to find in document names.\n\nReturns:\n    Response: HTML fragment listing matching documents.",
+            "description": "Return the search results fragment used by the Documents page.\n\nAn empty search returns an empty fragment, so clearing the box clears the\nold results instead of leaving them on the page.\n\nWhen the document service is not connected the fragment says so, as the\nfull page does, instead of listing links that could only answer 503.\n\nArgs:\n    request (Request): Current request.\n    q (LiveSearch): Text to find in document names; may be empty.\n\nReturns:\n    Response: HTML fragment listing matching documents.",
             "header": [
               {
                 "key": "X-authentik-jwt",
@@ -421,10 +421,10 @@
               ],
               "query": [
                 {
-                  "description": "Text to find in names.",
-                  "disabled": false,
+                  "description": "Text to find in names; empty when the box was cleared.",
+                  "disabled": true,
                   "key": "q",
-                  "value": "example"
+                  "value": ""
                 }
               ],
               "raw": "{{baseUrl}}/documents/search"
@@ -762,9 +762,9 @@
               }
             }
           ],
-          "name": "Holdings",
+          "name": "Accounts and holdings",
           "request": {
-            "description": "Render cached holdings from pp-security-master.\n\nAuthentication: Viewer or Admin (ADR-005).\n\nArgs:\n    request (Request): Current request.\n\nReturns:\n    Response: Rendered portfolio page.",
+            "description": "Render investment-type accounts, plus holdings when pp-security is connected.\n\nThe account list comes from the cached balance feed and needs no backend.\nThe per-security table is shown by the template only when the\npp-security-master backend is connected and holdings are cached. Reads\nSQLite only.\n\nAuthentication: Viewer or Admin (ADR-005).\n\nArgs:\n    request (Request): Current request.\n\nReturns:\n    Response: Rendered portfolio page.",
             "header": [
               {
                 "key": "X-authentik-jwt",

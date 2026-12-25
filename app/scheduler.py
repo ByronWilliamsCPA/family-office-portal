@@ -23,6 +23,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 from datetime import datetime, timezone, tzinfo
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
@@ -46,7 +47,7 @@ from app.config import (
     load_settings,
 )
 from app.db import connect_sync
-from app.entity_status import parse_compliance
+from app.entity_status import clean_date, parse_compliance
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -541,6 +542,35 @@ def refresh_entities() -> None:
 # --------------------------------------------------------------------------- #
 
 
+def _amount(row: dict[str, Any], key: str) -> float | str | None:
+    """Return a backend number that SQLite can store as a number, or None.
+
+    #EDGE: external resource: a backend may send ``"N/A"``, an object or a
+    non-finite number where a number belongs. One such value is stored as
+    missing ("Not available" on the page) instead of failing the refresh or
+    the page. #VERIFY: tests/integration/test_bad_backend_values.py.
+
+    Args:
+        row (dict[str, Any]): One item from the backend.
+        key (str): Field name.
+
+    Returns:
+        float | str | None: The value unchanged when it is a finite number or
+        text holding one, otherwise None (logged by field name only).
+    """
+    value = row.get(key)
+    if value is None:
+        return None
+    if isinstance(value, int | float | str) and not isinstance(value, bool):
+        try:
+            if Decimal(str(value)).is_finite():
+                return value
+        except InvalidOperation:
+            pass
+    logger.warning("refresh_value_unreadable", field=key)
+    return None
+
+
 def _write_holdings(
     conn: sqlite3.Connection, payload: dict[str, Any], fetched_at: str
 ) -> int:
@@ -556,8 +586,8 @@ def _write_holdings(
                 str(row["id"]),
                 row["security_name"],
                 row.get("sector"),
-                row.get("current_value"),
-                row.get("allocation_pct"),
+                _amount(row, "current_value"),
+                _amount(row, "allocation_pct"),
                 fetched_at,
             ),
         )
@@ -565,7 +595,12 @@ def _write_holdings(
         conn.execute(
             "INSERT INTO performance (date, total_value, benchmark, fetched_at) "
             "VALUES (?, ?, ?, ?)",
-            (row["date"], row.get("total_value"), row.get("benchmark"), fetched_at),
+            (
+                row["date"],
+                _amount(row, "total_value"),
+                _amount(row, "benchmark"),
+                fetched_at,
+            ),
         )
     return len(holdings)
 
@@ -598,8 +633,8 @@ def _write_positions(
             (
                 str(row["id"]),
                 row["asset"],
-                row.get("quantity"),
-                row.get("usd_value"),
+                _amount(row, "quantity"),
+                _amount(row, "usd_value"),
                 fetched_at,
             ),
         )
@@ -735,7 +770,7 @@ def _document_row(item: object, fetched_at: str) -> tuple[tuple[Any, ...], bool]
         _document_category(record),
         _optional_text(record, "entity_id"),
         _optional_text(record, "document_type"),
-        _optional_text(record, "document_date"),
+        clean_date(record.get("document_date")),
         0 if record.get("is_confidential") is False else 1,
         _optional_text(record, "created_at"),
         _optional_text(record, "updated_at"),

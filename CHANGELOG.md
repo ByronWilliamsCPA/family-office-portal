@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Corrected
 
+- Every way a page can fail now shows a portal page with the navigation and one plain sentence (`app/errors.py`, `templates/pages/error.html`): an unexpected error (was the bare text "Internal Server Error", and without the security headers), an old or mistyped link (was raw validation JSON), and a document that cannot be fetched right now (was one line of text with no way back). Admin and API callers still get JSON, and an HTMX request gets one line of text because HTMX shows nothing on an error status
+- One unreadable value from a backend no longer takes a whole page down. A document date that is not a date is stored as missing, and a holding or coin value that is not a finite number is stored as missing and shown as "Not available"; the field name is logged, never the value. Rows already cached with such a value are tolerated too
+- Documents: clearing the search box now clears the old results (`/documents/search` accepts an empty `q`), the box stops at 200 characters, a later search replaces one still running, and a search or view switch that fails, for example because the sign-in ran out, shows a sentence with a link instead of doing nothing
 - Entity detail shows the type in plain words ("S corporation", "Non-profit", "LLC"), not "S_corporation". Found by running the portal against the real llc-manager code on 2026-12-12
 - The error text stored for a failed refresh (and shown on `/admin/refresh-status`) no longer contains the backend's full URL: an HTTP error keeps its status ("HTTPStatusError: HTTP 500"), a connection error keeps only its type
 - The comment above `PEOPLE_KINDS` no longer says llc-manager lacks the `individual` and `household` types; it has had them since its PR #105

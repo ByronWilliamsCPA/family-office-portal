@@ -169,7 +169,9 @@ def test_friendly_date_and_time(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setenv("DISPLAY_TIMEZONE", "America/New_York")
     assert friendly_date("2026-12-01") == "December 1, 2026"
+    assert friendly_date("2026-12-01T00:00:00Z") == "December 1, 2026"
     assert friendly_date(None) == ""
+    assert friendly_date("not a date") == ""
     assert friendly_time("2026-09-28T19:05:00+00:00") == "Sep 28, 2026, 3:05 PM"
     assert friendly_time("2026-09-28T00:30:00") == "Sep 27, 2026, 8:30 PM"
     assert friendly_time(None) == "not yet"

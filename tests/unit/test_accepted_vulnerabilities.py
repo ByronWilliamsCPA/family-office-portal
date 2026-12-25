@@ -62,10 +62,10 @@ def test_pyproject_ignores_exactly_the_active_entries() -> None:
 
 
 def _picture(fmt: str) -> bytes:
-    """Return a small picture; GIF gets two frames, the riskiest case."""
+    """Return a small picture; GIF and MPO get two frames, the riskiest case."""
     out = io.BytesIO()
     first = Image.new("RGB", (8, 8), (10, 20, 30))
-    if fmt == "GIF":
+    if fmt in {"GIF", "MPO"}:
         second = Image.new("RGB", (8, 8), (200, 20, 30))
         first.save(out, format=fmt, save_all=True, append_images=[second])
     else:
@@ -73,7 +73,7 @@ def _picture(fmt: str) -> bytes:
     return out.getvalue()
 
 
-@pytest.mark.parametrize("fmt", sorted(ACCEPTED_FORMATS - {"MPO"}))
+@pytest.mark.parametrize("fmt", sorted(ACCEPTED_FORMATS))
 def test_preparing_a_picture_never_evaluates_imagemath(
     fmt: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

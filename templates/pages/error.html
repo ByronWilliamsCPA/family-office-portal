@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} - Family Office{% endblock %}
+{% block content %}
+<h1 class="text-3xl font-semibold mb-4">{{ heading }}</h1>
+<p class="mb-4">{{ message }}</p>
+{% if back_href %}<p><a class="inline-block py-2 text-blue-800 underline" href="{{ back_href }}">{{ back_label }}</a></p>{% endif %}
+<p><a class="inline-block py-2 text-blue-800 underline" href="/">Go to the home page</a></p>
+{% endblock %}
