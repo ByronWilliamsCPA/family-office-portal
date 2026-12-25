@@ -196,7 +196,20 @@ CREATE TABLE refresh_log (
     status      TEXT NOT NULL,             -- 'success' | 'error'
     message     TEXT,                      -- error text on failure
     rows        INTEGER,                   -- rows written on success
-    ran_at      TEXT NOT NULL              -- ISO8601 datetime
+    ran_at      TEXT NOT NULL,             -- ISO8601 datetime
+    duration_ms INTEGER                    -- added by migration 4
+);
+
+-- When each pulled dataset was last refreshed, even to an empty list
+CREATE TABLE dataset_refresh (
+    dataset      TEXT PRIMARY KEY,
+    refreshed_at TEXT NOT NULL
+);
+
+-- When each stale dataset or provider was last warned about
+CREATE TABLE stale_warnings (
+    subject   TEXT PRIMARY KEY,
+    warned_at TEXT NOT NULL
 );
 ```
 
@@ -473,7 +486,7 @@ or an error message visible to primary users. Backend errors during refresh are 
 | Page render (from cache) | < 1 second | Playwright timing on 10 Mbps tablet sim |
 | Document list render | < 1 second for up to 500 documents | Playwright timing |
 | HTMX search response | < 500 ms | Network tab, search input delay |
-| Refresh scheduler | Completes within 60 seconds per service | `refresh_log.ran_at` delta |
+| Refresh scheduler | Completes within 60 seconds per service | `refresh_log.duration_ms`, excluding rate-limit waits |
 
 ## 8. Testing Strategy
 

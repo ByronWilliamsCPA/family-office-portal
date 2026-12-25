@@ -373,11 +373,28 @@ Both need an Admin identity, so call them the way you normally reach the portal
 through Authentik (a signed-in browser session, or any client that completes the
 forward auth). They return JSON.
 
-`GET /admin/refresh-status` lists, per service that has run, `last_success_at`,
-`last_error_at`, `last_error_message` and `is_stale`. Service names are
-`llc-manager`, `pp-security-master`, `xero_crypto`, `llc-manager-documents`,
-`balances` and `balances-daily`. Error messages are the exception class and a short
-text, never a payload.
+`GET /admin/refresh-status` lists all six services, whether or not they have run:
+`llc-manager`, `llc-manager-documents`, `pp-security-master`, `xero_crypto`,
+`balances` and `balances-daily`. Each has `state` (`not_connected`, `never_run`,
+`ok`, `failing` or `stale`), `last_success_at`, `last_error_at`,
+`last_error_message`, `is_stale`, `last_duration_ms`, `next_run_at` and
+`stale_providers`; the response also says whether the scheduler is running.
+`balances-daily` counts as stale after 48 hours. Error messages are the exception
+class and a short text, never a payload.
+
+The log carries these events about refreshing:
+
+| Event | Meaning |
+| --- | --- |
+| `data_stale` | A dataset or balance provider stopped updating. At most once a day for each; forward it to a person, because otherwise only the tablets show it |
+| `refresh_retry_scheduled` | A backend could not be reached, timed out or answered 5xx; it is tried again after 5 and then 15 minutes |
+| `refresh_rows_moved` | Rows shifted while pages were being read, so the list is read again |
+| `refresh_rows_repeated` | The backend sends the same row twice. The list is still stored; fix it in the backend |
+| `entities_skipped` | Entities without a usable id or name were left out |
+
+A documents refresh that fails with `No usable document in the answer` means the
+backend's contract changed; check the id and title field names. The cached list
+stays as it was.
 
 `POST /admin/refresh/{service}` queues one refresh and returns 202 immediately.
 `{service}` is one of `entities`, `holdings`, `positions` or `documents`. Send a JSON

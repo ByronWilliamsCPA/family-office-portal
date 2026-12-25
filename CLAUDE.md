@@ -168,12 +168,21 @@ Key documents to read before making architectural or data-model decisions:
   is skipped. Admins can trigger any of them. A fifth job, `snapshot_balances_daily`,
   copies stored balances into `balances_daily` once at startup and then daily
   at midday in `DISPLAY_TIMEZONE` (a fixed local time, so daylight saving
-  cannot skip a date), with a 3600 s misfire grace. Each job runs at most once
-  at a time, and every SQLite write, including the balance intake, goes
-  through `app.scheduler._WRITE_LOCK`.
+  cannot skip a date); it also removes `refresh_log` rows older than 180 days,
+  keeping each service's newest success and error. An hourly `check_stale_data`
+  job warns about data that stopped updating. Every job has a 3600 s misfire
+  grace. A refresh that fails on transport, timeout or 5xx is tried again after
+  300 and 900 s (`EARLY_RETRY_DELAYS_SECONDS`). Each job runs at most once at a
+  time, and every SQLite write, including the balance intake and the refresh
+  log, goes through `app.scheduler._WRITE_LOCK`. The services the admin status
+  lists are `app.scheduler.SERVICES`.
 - **Paging**: refresh jobs read `{items, total}` pages until `total` rows arrive.
   A short or runaway page set fails the refresh and keeps the old cache; never
-  replace cached rows with a partial set.
+  replace cached rows with a partial set. A multi-page read with fewer distinct
+  rows than `total` is read once more: the same rows twice means the backend
+  repeats one and the list is accepted, differing reads fail. An entities or
+  documents answer with items but none usable also fails. Refresh requests send
+  `Accept-Encoding: identity` and are limited in total time and size.
 - **Backend rate limits (outbound)**: a refresh request answered with HTTP 429 waits
   for `Retry-After` (whole seconds, at least 1 and at most
   `RATE_LIMIT_MAX_WAIT_SECONDS`; anything else waits
@@ -262,7 +271,9 @@ Never implement password-based auth, OAuth flows, or session cookies.
   amendment 2026-10-05).
 - Refresh jobs (APScheduler) call backend services and write to SQLite. They never
   serve HTTP responses.
-- Every cached dataset has a `fetched_at` ISO8601 timestamp column.
+- Every cached dataset has a `fetched_at` ISO8601 timestamp column. A pulled
+  dataset's age comes from `dataset_refresh.refreshed_at`, so an empty list is
+  still an update; balances stay judged per provider.
 - Staleness thresholds (from tech-spec.md):
   - `entities` (llc-manager): 8 hours
   - `holdings` / `performance` (pp-security-master): 4 hours
