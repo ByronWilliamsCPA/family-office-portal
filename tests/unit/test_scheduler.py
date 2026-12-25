@@ -843,6 +843,23 @@ def test_refresh_documents_skips_a_repeated_id(initialized_db: Path) -> None:
     )
 
 
+@pytest.mark.parametrize("hidden_first", [True, False])
+def test_a_repeated_id_stays_hidden_when_any_copy_is_confidential(
+    initialized_db: Path, *, hidden_first: bool
+) -> None:
+    """Two copies that disagree must not show the document to a Viewer.
+
+    # noqa
+    """
+    flags = [True, False] if hidden_first else [False, True]
+    _refresh_documents_with(
+        [_contract_document(id="d1", is_confidential=flag) for flag in flags]
+    )
+    with closing(sqlite3.connect(initialized_db)) as conn:
+        rows = conn.execute("SELECT id, is_confidential FROM documents").fetchall()
+    assert rows == [("d1", 1)]
+
+
 def test_refresh_documents_uses_title_not_legacy_name(initialized_db: Path) -> None:
     """The contract ``title`` is stored; a legacy ``name`` field is ignored.
 

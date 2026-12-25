@@ -1157,8 +1157,8 @@ def _write_documents(
 
     #CRITICAL: security: ``is_confidential`` fails closed. Only a JSON
     ``false`` makes a document visible to Viewers; a missing, null or
-    non-boolean flag hides it. #VERIFY: tests/unit/test_scheduler.py covers
-    each case.
+    non-boolean flag hides it, and when copies of one ID disagree the hidden
+    one wins. #VERIFY: tests/unit/test_scheduler.py covers each case.
 
     A malformed item (no usable ID or title, or a repeated ID) is skipped
     and logged by ID rather than failing the whole refresh. Skipping fails
@@ -1189,6 +1189,10 @@ def _write_documents(
         doc_id = str(row[0])
         if doc_id in seen:
             logger.warning("document_skipped", reason="duplicate_id", id=doc_id)
+            if row[6]:  # is_confidential: a copy that hides the document wins
+                conn.execute(
+                    "UPDATE documents SET is_confidential = 1 WHERE id = ?", (doc_id,)
+                )
             continue
         seen.add(doc_id)
         unknown_categories += unknown_category
