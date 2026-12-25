@@ -190,6 +190,28 @@ def test_an_answer_with_no_usable_entity_keeps_the_old_ones(
     assert "No usable entity" in message
 
 
+def test_an_answer_with_no_usable_document_keeps_the_old_ones(
+    portal_env: dict[str, str], tmp_db_path: Path
+) -> None:
+    """A renamed field must not empty the list and call it up to date."""
+    del portal_env
+    with closing(sqlite3.connect(tmp_db_path)) as conn, conn:
+        conn.execute(
+            "INSERT INTO documents (id, name, category, fetched_at) "
+            "VALUES ('old', 'Old title', 'LLCs', '2026-01-01T00:00:00+00:00')"
+        )
+    items = [{"id": "d1", "name": "T1"}, {"id": "d2", "name": "T2"}]
+
+    with patch("httpx.Client", return_value=_answering({"items": items, "total": 2})):
+        scheduler.refresh_documents()
+
+    assert _rows(tmp_db_path, "SELECT id FROM documents") == [("old",)]
+    ((status, message),) = _rows(tmp_db_path, "SELECT status, message FROM refresh_log")
+    assert status == "error"
+    assert "No usable document" in message
+    assert _rows(tmp_db_path, "SELECT dataset FROM dataset_refresh") == []
+
+
 def test_the_record_is_written_under_the_write_lock(
     portal_env: dict[str, str], tmp_db_path: Path
 ) -> None:

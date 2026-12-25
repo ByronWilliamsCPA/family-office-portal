@@ -1156,7 +1156,9 @@ def _write_documents(
     A malformed item (no usable ID or title, or a repeated ID) is skipped
     and logged by ID rather than failing the whole refresh. Skipping fails
     closed: the item is not shown, and the rest of the cache, including any
-    change to ``is_confidential``, still updates.
+    change to ``is_confidential``, still updates. An answer whose items are
+    all unusable is a changed contract, not an empty library, so it fails and
+    keeps the cache.
 
     Args:
         conn (sqlite3.Connection): Open connection inside a transaction.
@@ -1165,6 +1167,9 @@ def _write_documents(
 
     Returns:
         int: Number of documents written.
+
+    Raises:
+        ValueError: If there are items and none is usable.
     """
     conn.execute("DELETE FROM documents")
     seen: set[str] = set()
@@ -1186,6 +1191,10 @@ def _write_documents(
             "fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             row,
         )
+    if items and not seen:
+        # Raising rolls the delete back with the rest of the transaction.
+        msg = "No usable document in the answer"
+        raise ValueError(msg)
     if unknown_categories:
         logger.warning("document_category_unknown", count=unknown_categories)
     return len(seen)
