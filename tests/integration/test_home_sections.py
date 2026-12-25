@@ -251,3 +251,51 @@ async def test_a_short_list_has_no_more_link(
     _entity(db, "Example Oak LLC", compliance="due_soon", next_date=_day(5))
     section = _section(await _html(client, "/"), "upcoming-heading")
     assert 'href="/entities"' not in section
+
+
+# --------------------------------------------------------------------------- #
+# Freshness on every list
+# --------------------------------------------------------------------------- #
+
+
+async def test_home_lists_always_say_when_they_were_updated(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """Each list has its own label, and only the old one is marked."""
+    entity_id = _entity(db, "Example Oak LLC", next_date=_day(5), hours_ago=30)
+    _document(db, "Example Will.pdf", entity_id, hours_ago=1)
+    html = await _html(client, "/")
+    upcoming = _section(html, "upcoming-heading")
+    recent = _section(html, "recent-heading")
+    assert "Last updated" in upcoming
+    assert OUT_OF_DATE in upcoming
+    assert "Last updated" in recent
+    assert OUT_OF_DATE not in recent
+
+
+async def test_entity_page_says_when_each_part_was_updated(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """The details and the document list each carry their own label."""
+    entity_id = _entity(db, "Example Oak LLC", hours_ago=1)
+    _document(db, "Example Will.pdf", entity_id, hours_ago=24 * 9)
+    html = await _html(client, f"/entities/{entity_id}")
+    details, documents = html.split("Documents</h2>")
+    assert "Last updated" in details
+    assert OUT_OF_DATE not in details
+    assert "Last updated" in documents
+    assert OUT_OF_DATE in documents
+
+
+async def test_a_backend_that_is_not_connected_gets_no_freshness_line(
+    client: httpx.AsyncClient, db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ "Not connected yet" is the whole story; "not updated yet" adds nothing."""
+    del db
+    monkeypatch.delenv("BACKEND_LLC_MANAGER_URL")
+    html = await _html(client, "/")
+    for heading in ("upcoming-heading", "recent-heading"):
+        section = _section(html, heading)
+        assert "Not connected yet" in section
+        assert "Not updated yet" not in section
+        assert CANNOT_TELL not in section

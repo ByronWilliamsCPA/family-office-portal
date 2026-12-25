@@ -1,10 +1,12 @@
 {% extends "base.html" %}
+{% from "partials/freshness.html" import freshness %}
 {% from "partials/status_label.html" import status_label %}
 {% block title %}{{ entity['name'] }} - Family Office{% endblock %}
 {% block content %}
 <p class="mb-2"><a class="inline-block py-2 text-blue-800 underline" href="/entities">Back to all entities</a></p>
-<h1 class="text-3xl font-semibold mb-4">{{ entity['name'] }}</h1>
-<dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white rounded-xl border border-stone-200 p-6 mb-6">
+<h1 class="text-3xl font-semibold mb-2">{{ entity['name'] }}</h1>
+{{ freshness(entities_updated, entities_stale) }}
+<dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white rounded-xl border border-stone-200 p-6 mt-4 mb-6">
   {% if entity['type'] %}<div><dt class="text-slate-500">Type</dt><dd>{{ entity['type'] | entity_type }}</dd></div>{% endif %}
   {% if entity['state'] %}<div><dt class="text-slate-500">State</dt><dd>{{ entity['state'] }}</dd></div>{% endif %}
   {% if entity['status'] %}<div><dt class="text-slate-500">Status</dt><dd>{{ entity['status'] | title }}</dd></div>{% endif %}
@@ -24,4 +26,5 @@
 {% else %}
 <p class="text-slate-600">No documents for this entity yet.</p>
 {% endif %}
+{{ freshness(documents_updated, documents_stale) }}
 {% endblock %}

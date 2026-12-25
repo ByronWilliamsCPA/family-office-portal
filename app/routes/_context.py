@@ -339,6 +339,24 @@ def coming_up(
     return listed, nothing_due
 
 
+async def list_freshness() -> dict[str, Any]:
+    """Return how old the entity and document lists are, for pages with both.
+
+    Call this before reading the rows: a refresh landing between the two reads
+    can then only make new rows look old, never old rows look new.
+
+    Returns:
+        dict[str, Any]: ``entities_updated``, ``entities_stale``,
+        ``documents_updated`` and ``documents_stale``.
+    """
+    values: dict[str, Any] = {}
+    for dataset in ("entities", "documents"):
+        state = await freshness(dataset)
+        values[f"{dataset}_updated"] = state["updated"]
+        values[f"{dataset}_stale"] = state["stale"]
+    return values
+
+
 async def home_context(request: Request) -> dict[str, Any]:
     """Build the Home page context: balances, dates, documents and chat state.
 
@@ -348,12 +366,10 @@ async def home_context(request: Request) -> dict[str, Any]:
     Returns:
         dict[str, Any]: Template values for ``pages/home.html``.
     """
-    # Freshness is read before the rows: a refresh landing between the two
-    # reads can then only make new rows look old, never old rows look new.
-    entity_state = await freshness("entities")
+    lists = await list_freshness()
     upcoming, nothing_due = coming_up(
         [entity_view(row) for row in await cache.get_entities() if not is_person(row)],
-        stale=entity_state["stale"],
+        stale=lists["entities_stale"],
     )
     admin = include_confidential(request)
     documents = await cache.get_documents(include_confidential=admin)
@@ -364,8 +380,7 @@ async def home_context(request: Request) -> dict[str, Any]:
         "upcoming": upcoming[:_UPCOMING_LIMIT],
         "more_upcoming": len(upcoming[_UPCOMING_LIMIT:]),
         "nothing_due": nothing_due,
-        "entities_updated": entity_state["updated"],
-        "entities_stale": entity_state["stale"],
+        **lists,
         "recent_documents": recent,
         "chat": await chat_panel_state(is_admin=is_admin(request)),
         **(await balances_summary()),

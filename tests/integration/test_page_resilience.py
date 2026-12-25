@@ -65,8 +65,10 @@ HOLDINGS_LABEL = "Last updated Sep 27, 2026, 6:00 AM. This may be out of date."
 POSITIONS_LABEL = HOLDINGS_LABEL
 DOCUMENTS_LABEL = "Last updated Sep 26, 2026, 6:00 AM. This may be out of date."
 BALANCES_LABEL = DOCUMENTS_LABEL
-# Home has one label per section: the total and the dates.
-HOME_LABELS = (BALANCES_LABEL, ENTITIES_LABEL)
+# Pages with one label per section: Home has the total, the dates and the
+# documents; an entity's page has its details and its documents.
+HOME_LABELS = (BALANCES_LABEL, ENTITIES_LABEL, DOCUMENTS_LABEL)
+ENTITY_PAGE_LABELS = (ENTITIES_LABEL, DOCUMENTS_LABEL)
 FRESH_LABEL = "Last updated Sep 27, 2026, 11:00 AM"
 NOT_UPDATED = "Not updated yet"
 OUT_OF_DATE = "This may be out of date."
@@ -418,6 +420,7 @@ STALE_PAGES = [
     Page(
         f"/entities/{LLC_ID}",
         ("Example Holdings LLC", "WY", "Operating Agreement"),
+        ENTITY_PAGE_LABELS,
     ),
 ]
 
@@ -580,7 +583,11 @@ JOB_CASES = [
                 ("Example Holdings LLC", "December 1, 2026"),
                 HOME_LABELS,
             ),
-            Page(f"/entities/{LLC_ID}", ("Example Holdings LLC", "WY")),
+            Page(
+                f"/entities/{LLC_ID}",
+                ("Example Holdings LLC", "WY"),
+                ENTITY_PAGE_LABELS,
+            ),
         ),
     ),
     JobCase(
@@ -611,7 +618,7 @@ JOB_CASES = [
         Page("/documents", DOCUMENT_VALUES, (DOCUMENTS_LABEL,)),
         (
             Page("/documents/folders", DOCUMENT_VALUES),
-            Page(f"/entities/{LLC_ID}", ("Operating Agreement",)),
+            Page(f"/entities/{LLC_ID}", ("Operating Agreement",), ENTITY_PAGE_LABELS),
             Page(
                 "/",
                 ("Example Holdings LLC Operating Agreement",),
@@ -725,7 +732,7 @@ EMPTY_PAGES = [
             "No due dates are on file, so this page cannot tell you what is due.",
             "No documents yet.",
         ),
-        2,
+        3,
     ),
     EmptyPage("/documents", ("No documents have been added yet.",), 1),
     EmptyPage("/documents?view=entity", ("No documents have been added yet.",), 1),

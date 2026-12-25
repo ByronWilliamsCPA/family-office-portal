@@ -12,7 +12,7 @@ from starlette.responses import (
 
 from app import cache
 from app.entity_status import entity_view
-from app.routes._context import freshness, include_confidential
+from app.routes._context import freshness, include_confidential, list_freshness
 from app.templating import render
 
 router = APIRouter(tags=["entities"])
@@ -66,6 +66,7 @@ async def entity_detail(request: Request, entity_id: str) -> Response:
     Raises:
         HTTPException: 404 when the entity is not cached.
     """
+    lists = await list_freshness()
     entity = await cache.get_entity(entity_id)
     if entity is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
@@ -78,4 +79,5 @@ async def entity_detail(request: Request, entity_id: str) -> Response:
         section="entities",
         entity=entity_view(entity),
         documents=documents,
+        **lists,
     )

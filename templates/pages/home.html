@@ -56,14 +56,17 @@
     <h2 id="recent-heading" class="text-xl font-semibold mb-3">Recently added documents</h2>
     {% if not connected.llc_manager %}
     {{ not_connected("Documents") }}
-    {% elif recent_documents %}
+    {% else %}
+    {% if recent_documents %}
     <ul>
       {% for doc in recent_documents %}
-      <li><a class="inline-block py-2 text-blue-800 underline" href="{{ doc['id'] | document_url }}">{{ doc['name'] }}</a></li>
+      <li><a class="inline-block max-w-full break-words py-2 text-blue-800 underline" href="{{ doc['id'] | document_url }}">{{ doc['name'] }}</a></li>
       {% endfor %}
     </ul>
     {% else %}
     <p class="text-slate-600">No documents yet.</p>
+    {% endif %}
+    {{ freshness(documents_updated, documents_stale) }}
     {% endif %}
   </section>
 </div>
