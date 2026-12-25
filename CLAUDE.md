@@ -67,6 +67,8 @@ app/
   main.py              # FastAPI app instantiation, lifespan, middleware registration
   config.py            # Pydantic settings read by cache, scheduler, templates
   models.py            # Pydantic request/response models
+  document_search.py   # Search inside documents: per-person limit, deadline,
+                       # cache check and excerpts (ADR-008)
   retrieval/           # Embeddings client, Qdrant store, chunk-set reader, and the
                        # scheduled indexer and tax-law commands (ADR-006),
                        # and the internal search function (ADR-008)
@@ -265,7 +267,8 @@ Never implement password-based auth, OAuth flows, or session cookies.
 - Route handlers read from SQLite only. They never call backend HTTP services,
   except the document file proxy described below (ADR-007) and the question
   panel's `POST /chat/ask`, which calls the search function and the chat model
-  per ADR-009; do not add another without a new ADR. The only handler
+  per ADR-009, and `GET /documents/inside`, which calls the search function (ADR-008
+  amendment of 2026-12-25); do not add another without a new ADR. The only handler
   that writes is the balance intake route: it
   goes through the process-wide write lock in a worker thread (ADR-003
   amendment 2026-10-05).
@@ -329,6 +332,13 @@ Never implement password-based auth, OAuth flows, or session cookies.
   role (it must be a real `bool`). Keep the
   viewer filter `is_confidential == false` inside the Qdrant query; never
   replace it with filtering after results return, and never log query text.
+- Two routes call search: `POST /chat/ask` and `GET /documents/inside`. The second
+  searches `family-docs` only, shows a hit only when `cache.get_document` returns
+  it to the caller's role, never logs the query, and has its own
+  `app.chat.limits.ChatLimiter` instance (10 a minute, 100 an hour, one search in
+  flight, a repeat of the running search joins it, 15 s deadline). Passage text
+  reaches that page only through `app.document_search.excerpt`, which hides
+  identifier-shaped numbers before it cuts the text.
 - The tax-law collection has its own command, `python -m app.retrieval.tax_law`,
   reading the knowledge-base file at `TAX_LAW_PATH`. Never commit that file
   or any of its content; it is licensed material. Tests use synthetic data.

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Hardened
 
+- Searching inside documents has its own per-person limit, separate from questions, runs one search at a time, never logs what was typed, and shows only documents the portal's own records allow for the signed-in person
+- Search results from inside documents hide social security, taxpayer, employer and account numbers written in the usual ways; numbers grouped some other way are still shown
 - Backend responses are limited in total read time and size, so a trickled or oversized response cannot hold a refresh job open; refresh requests ask for uncompressed answers
 - Encoding errors and unforeseen errors are stored by class name only, and the refresh log is written under the write lock
 - A document sent twice stays hidden from Viewers when either copy is marked confidential
@@ -21,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Corrected
 
+- Finding a document by name works with the words in any order, reads underscores and hyphens as spaces, and also matches the folder name and the owner
+- Documents shows all seven folders in a fixed order, including empty ones
+- Document rows no longer squeeze to one word per line on an enlarged or narrow screen
 - A dead feed no longer drops out of the admin status, and its last success is no longer forgotten after about six days
 - A successful refresh with no rows now shows a "Last updated" time instead of "Not updated yet"
 - A row edited upstream while pages were being read can no longer silently replace another row in the cache, and a backend that always repeats one row no longer fails every refresh
@@ -45,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Documents page can search what documents say, when document search is set up. It lists the closest documents with owner, date, page and a short excerpt, and works without JavaScript
+- Links above the document folders jump to each folder and show how many documents it holds
 - Early retries 5 and 15 minutes after a refresh fails because the backend could not be reached, timed out or answered 5xx
 - A daily `data_stale` warning in the log for each dataset or balance provider that has stopped updating, with its name and age only
 - Admin refresh status: a state for each service, last duration, next run time, out-of-date balance providers and whether the scheduler is running (new fields; existing names unchanged)
@@ -121,6 +128,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Document lists show the owner and date, so documents with the same name can be told apart, and say when search results are cut at 50
+- The Documents search box has an outline that is easy to see
 - The admin refresh status lists every known service, including ones that never ran or are not connected
 - Refresh log rows older than 180 days are removed, except each service's newest success and newest error
 - An entity without a usable id or name is skipped and counted instead of failing the whole entity refresh

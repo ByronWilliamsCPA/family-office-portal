@@ -92,7 +92,9 @@ graceful degradation when any backend is slow.
 - ❌ **Any write operations for primary users**: portal is read-only; no form submissions,
   edits, or deletes for the Viewer role
 - ❌ **Phone-optimized layout**: tablet and desktop are the targets for initial release
-- ❌ **Full-text document search**: name search only in v1; full-text is a future state
+- ❌ **Full-text document search**: excluded from v1 as first scoped; the initial release
+  scope of 2026-11-03 adds finding a document by what it says (roadmap), which the
+  Documents page does through the document index (ADR-008)
 - ❌ **Database schema, API design, data ingestion pipelines, LLM infrastructure**: backend
   team concerns, not portal concerns
 

@@ -226,7 +226,8 @@ CREATE TABLE stale_warnings (
 | GET | `/` | Home dashboard | Viewer, Admin |
 | GET | `/documents` | Document folder view, by category or by entity (`?view=`) | Viewer, Admin |
 | GET | `/documents/folders` | Folder view switch and folders (HTMX partial) | Viewer, Admin |
-| GET | `/documents/search` | Search by name (HTMX partial); takes `view` (`category` or `entity`) and answers `HX-Replace-Url` so the search survives Back | Viewer, Admin |
+| GET | `/documents/inside` | Search what family documents say (`?q=`, a full page); 429 with `Retry-After` when the person's limit is reached | Viewer, Admin |
+| GET | `/documents/search` | Search by name, folder or owner, every word in any order (HTMX partial); takes `view` (`category` or `entity`) and answers `HX-Replace-Url` so the search survives Back | Viewer, Admin |
 | GET | `/documents/{id}/preview` | Inline PDF proxy | Viewer, Admin |
 | GET | `/documents/{id}/download` | File download proxy | Viewer, Admin |
 | GET | `/finances` | Net worth and asset allocation | Viewer, Admin |
