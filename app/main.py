@@ -22,6 +22,7 @@ from fastapi import FastAPI
 from starlette.staticfiles import StaticFiles
 
 from app import __version__
+from app.access_log import install_access_log_filter
 from app.chat.settings import check_chat_settings
 from app.config import (
     BackendConfigError,
@@ -49,6 +50,10 @@ from app.scheduler import build_scheduler, clear_shutdown, request_shutdown
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+
+# uvicorn has set up its loggers by the time it imports the app, so this is the
+# first moment the filter can be added and before any request is logged.
+install_access_log_filter()
 
 _REQUIRED_ENV_VARS = (
     "AUTHENTIK_JWT_SECRET",
