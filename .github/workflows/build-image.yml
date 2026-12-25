@@ -6,6 +6,9 @@ name: Build Image
 on:
   push:
     branches: [main]
+    # A release: the tag builds and publishes an image named by its version.
+    # Path filters do not apply to tag pushes.
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
     paths-ignore:
       - 'docs/**'
       - '**.md'
@@ -64,11 +67,21 @@ jobs:
         env:
           SOURCE_SHA: ${{ github.sha }}
           IS_MAIN: ${{ github.ref == 'refs/heads/main' }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
+          set -euo pipefail
           SHA_TAG="sha-${SOURCE_SHA:0:7}"
           TAGS="${IMAGE}:${SHA_TAG}"
           if [ "${IS_MAIN}" = "true" ]; then
             TAGS="${TAGS},${IMAGE}:latest,${IMAGE}:$(date +%Y%m%d)"
+          fi
+          if [ -n "${RELEASE_TAG}" ]; then
+            VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+            if [ "${RELEASE_TAG}" != "v${VERSION}" ]; then
+              echo "::error::Tag ${RELEASE_TAG} does not match version ${VERSION} in pyproject.toml"
+              exit 1
+            fi
+            TAGS="${TAGS},${IMAGE}:${VERSION}"
           fi
           {
             echo "tags=${TAGS}"
@@ -120,6 +133,11 @@ jobs:
             exit 1
           fi
           curl -fsS http://localhost:18000/static/css/output.css >/dev/null
+          # A missing time zone would silently show UTC times and date the
+          # balance history by the UTC day.
+          docker exec portal-smoke python -c \
+            "import zoneinfo; zoneinfo.ZoneInfo('America/New_York')"
+          docker exec portal-smoke python -m app.backup /tmp --keep 1
 
       - name: Build and push
         id: build
@@ -137,7 +155,7 @@ jobs:
 
       - name: Sign image
         if: >-
-          github.ref == 'refs/heads/main' &&
+          (github.ref == 'refs/heads/main' || github.ref_type == 'tag') &&
           steps.build.outputs.digest != '' &&
           (github.event_name != 'workflow_dispatch' || inputs.push == true)
         env:
