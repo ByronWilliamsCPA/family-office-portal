@@ -57,7 +57,8 @@ infrastructure repository; what the portal relies on it for is marked
   token or one signed with another key gets 403. The plain identity headers are
   never read. The refusal is the same page for every reason. `#CRITICAL`: the
   middleware must stay the only source of identity. `#VERIFY`:
-  `tests/unit/test_middleware.py` covers these cases.
+  `tests/unit/test_middleware.py` covers these cases and must stay at or above
+  95% coverage.
 - **Reaching the portal around the proxy.** A request that skips the proxy
   still needs a valid token. `#ASSUME`: the deployment publishes no port for
   the portal and lets only the reverse proxy reach it (ADR-005). `#VERIFY`: on
@@ -105,9 +106,9 @@ infrastructure repository; what the portal relies on it for is marked
   the fields they need.
 - **Prompt injection through document text (question panel).** Retrieved text
   is treated as untrusted: it is cleaned and fenced in the prompt, the request
-  to the model is built from fixed fields, and balances shown on screen come
-  from the portal's own tables, never from model text. Questions and answers
-  are not stored (ADR-009).
+  to the model is built from fixed fields, and the balance box shown with an answer
+  is filled from the portal's own tables, never from model text. Questions and
+  answers are not stored (ADR-009).
 - **Overloading the model or search.** Each person has limits per minute and
   per hour and one request at a time. A question may carry one picture, which
   is size limited and re-encoded without its metadata.
