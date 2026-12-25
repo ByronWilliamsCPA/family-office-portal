@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from urllib.parse import quote
@@ -485,7 +486,7 @@ async def test_viewer_cannot_tell_a_hidden_folder_from_an_empty_one(
     _seed(tmp_db_path, [visible])
     async with client as ac:
         empty = await ac.get("/documents/folders", headers=viewer_headers)
-        with sqlite3.connect(tmp_db_path) as conn:
+        with closing(sqlite3.connect(tmp_db_path)) as conn:
             conn.execute(
                 "INSERT INTO documents (id, name, category, entity_id, "
                 "is_confidential, fetched_at) VALUES (?, ?, ?, ?, ?, '2026-01-01')",
