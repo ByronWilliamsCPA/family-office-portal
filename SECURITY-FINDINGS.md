@@ -130,6 +130,15 @@ Phase-1 commitments that future code must honor.
   `Strict-Transport-Security: max-age=31536000; includeSubDomains`. No
   code change is possible in Phase 0 -- there is no `app/main.py` yet --
   but this finding must be addressed in the Phase 1 acceptance criteria.
+- **Status (2026-12-25)**: done in the portal except HSTS.
+  `app/middleware/security_headers.py` sends `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`,
+  `Cache-Control` and a Content-Security-Policy (`frame-ancestors`, `object-src`,
+  `base-uri`, `script-src 'self' 'unsafe-eval'`, `form-action`). Document file
+  responses set their own policy, which lets only the portal frame them. The
+  recommended `default-src`, `img-src` and `style-src` are not set.
+  `Strict-Transport-Security` belongs to Traefik in homelab-infra and is not
+  verified here.
 
 ### F-06 CF JWT `aud` claim validation is unimplemented | **Critical (forward-looking)**
 
@@ -252,6 +261,7 @@ workflow already monitors and re-checks the in-repo posture weekly.
 ## Items Deferred to Phase 1
 
 - F-05: response-header middleware (CSP, XFO, XCTO, HSTS, Referrer-Policy).
+  (Done 2026-12-25 except HSTS, which belongs to Traefik; see F-05 status.)
 - F-06: CF JWT validation middleware with mandatory `aud` claim check.
   (Resolved 2026-09-29 as Authentik JWT validation; see F-06 status.)
 - F-04 (verification): confirm production deployment uses HTTPS for all
