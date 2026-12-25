@@ -387,36 +387,29 @@ def failure_message(exc: Exception) -> str:
     return f"{name}: {exc}"
 
 
-def _get_items(
-    client: httpx.Client, url: str, budget: _RetryBudget | None = None
-) -> list[dict[str, Any]]:
-    """Fetch a list endpoint that returns a bare list or ``{items, total}`` pages.
-
-    A rate-limited page is retried (see ``_get_json``) with one retry budget
-    for the whole fetch. If a later page stays limited, the error is raised
-    and the pages already read are discarded with it: a partial set is never
-    returned, so the caller keeps the previous cached rows.
+def _read_pages(
+    client: httpx.Client, url: str, budget: _RetryBudget
+) -> tuple[list[dict[str, Any]], int, int]:
+    """Read a list endpoint once: a bare list or ``{items, total}`` pages.
 
     Args:
         client (httpx.Client): Open client.
         url (str): Endpoint URL.
-        budget (_RetryBudget | None): Rate-limit retries for this refresh; a
-            fresh budget when omitted.
+        budget (_RetryBudget): Rate-limit retries for this refresh.
 
     Returns:
-        list[dict[str, Any]]: All items across pages.
+        tuple[list[dict[str, Any]], int, int]: The items, the row count the
+        first page announced, and the number of pages read.
 
     Raises:
         TypeError: If the payload is neither a list nor a paged object.
-        ValueError: If the pages do not add up to ``total``. The refresh then
-            fails and the previous cached rows are kept, rather than
-            replacing them with a partial set.
+        ValueError: If the pages stop short of ``total`` or never reach it.
     """
-    budget = _RetryBudget() if budget is None else budget
     params: dict[str, Any] = {"page": 1, "size": _PAGE_SIZE}
     payload: object = _get_json(client, url, params, budget)
     if isinstance(payload, list):
-        return [dict(item) for item in cast("list[dict[str, Any]]", payload)]
+        rows = [dict(item) for item in cast("list[dict[str, Any]]", payload)]
+        return rows, len(rows), 1
     if not isinstance(payload, dict) or "items" not in payload:
         msg = "Unexpected payload shape"
         raise TypeError(msg)
@@ -437,7 +430,69 @@ def _get_items(
             msg = f"Got {len(items)} of {total} items; refusing a partial refresh"
             raise ValueError(msg)
         items.extend(batch)
-    return items
+    return items, total, page
+
+
+def _distinct_rows(items: list[Any]) -> int:
+    """Count different rows, taking each row without an id as its own.
+
+    Args:
+        items (list[Any]): Items as the backend sent them.
+
+    Returns:
+        int: Number of distinct ids plus the number of items that have none.
+    """
+    ids: set[str] = set()
+    unnamed = 0
+    for item in items:
+        row_id = (
+            cast("dict[str, Any]", item).get("id") if isinstance(item, dict) else None
+        )
+        if row_id is None:
+            unnamed += 1
+        else:
+            ids.add(str(row_id))
+    return len(ids) + unnamed
+
+
+def _get_items(
+    client: httpx.Client, url: str, budget: _RetryBudget | None = None
+) -> list[dict[str, Any]]:
+    """Fetch every row of a list endpoint, or raise.
+
+    Pages are cut by offset, so a row edited while they are being read can
+    move: one row then arrives twice and another not at all, while the count
+    still adds up. When several pages hold fewer different rows than the
+    total, the whole list is read once more.
+
+    A rate-limited page is retried (see ``_get_json``) with one retry budget
+    for the whole fetch. If a later page stays limited, the error is raised
+    and the pages already read are discarded with it: a partial set is never
+    returned, so the caller keeps the previous cached rows.
+
+    Args:
+        client (httpx.Client): Open client.
+        url (str): Endpoint URL.
+        budget (_RetryBudget | None): Rate-limit retries for this refresh; a
+            fresh budget when omitted.
+
+    Returns:
+        list[dict[str, Any]]: All items across pages.
+
+    Raises:
+        TypeError: If the payload is neither a list nor a paged object.
+        ValueError: If the pages do not add up to ``total`` distinct rows. The
+            refresh then fails and the previous cached rows are kept, rather
+            than replacing them with a partial set.
+    """
+    budget = _RetryBudget() if budget is None else budget
+    for _attempt in range(2):
+        items, total, pages = _read_pages(client, url, budget)
+        if pages == 1 or _distinct_rows(items) >= total:
+            return items
+        logger.warning("refresh_rows_moved", path=httpx.URL(url).path)
+    msg = "Rows moved between pages twice; refusing a partial refresh"
+    raise ValueError(msg)
 
 
 def _run_refresh(
