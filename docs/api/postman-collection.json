@@ -82,7 +82,7 @@
           ],
           "name": "Per-service refresh log",
           "request": {
-            "description": "Return the latest success and failure per backend service.\n\nAuthentication: Admin only (ADR-005). Services that have never run are\nomitted.\n\nReturns:\n    RefreshStatusResponse: One entry per service that has run.",
+            "description": "Return the state, last success and last failure of every service.\n\nAuthentication: Admin only (ADR-005).\n\nArgs:\n    request (Request): Current request.\n\nReturns:\n    RefreshStatusResponse: One entry per known service, and whether the\n    scheduler is running.",
             "header": [
               {
                 "key": "X-authentik-jwt",

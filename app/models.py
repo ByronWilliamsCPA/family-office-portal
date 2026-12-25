@@ -44,8 +44,12 @@ class HealthResponse(BaseModel):
     )
 
 
+# What the admin status says about one service.
+ServiceState = Literal["not_connected", "never_run", "ok", "failing", "stale"]
+
+
 class RefreshLogEntry(BaseModel):
-    """One row of the refresh history for a backend service."""
+    """The current state and recent history of one service."""
 
     service: str = Field(
         description="Backend service identifier.",
@@ -70,13 +74,42 @@ class RefreshLogEntry(BaseModel):
         description="True when the cached dataset has exceeded its staleness window.",
         examples=[False],
     )
+    state: ServiceState = Field(
+        description=(
+            "not_connected (no URL or intake key), never_run (nothing logged), "
+            "failing (the newest run failed), stale (out of date) or ok."
+        ),
+        examples=["ok"],
+    )
+    last_duration_ms: int | None = Field(
+        default=None,
+        description="How long the newest logged run took, when it was timed.",
+        examples=[420],
+    )
+    next_run_at: str | None = Field(
+        default=None,
+        description=(
+            "ISO 8601 time of the next scheduled run or early retry. Null when "
+            "the scheduler is not running or nothing is scheduled."
+        ),
+        examples=["2026-05-16T07:00:00+00:00"],
+    )
+    stale_providers: list[str] = Field(
+        default_factory=list,
+        description="Balance providers whose latest delivery is out of date.",
+        examples=[["xero"]],
+    )
 
 
 class RefreshStatusResponse(BaseModel):
     """Response payload for ``GET /admin/refresh-status``."""
 
     entries: list[RefreshLogEntry] = Field(
-        description="One entry per backend service tracked by the scheduler.",
+        description="One entry for every known service, whether or not it ran.",
+    )
+    scheduler_running: bool = Field(
+        description="True when the refresh scheduler is started and not paused.",
+        examples=[True],
     )
 
 

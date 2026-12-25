@@ -31,7 +31,7 @@ from app.config import (
     display_zone,
     load_settings,
 )
-from app.db import init_schema
+from app.db import hold_open, init_schema
 from app.errors import install_error_handlers
 from app.middleware import AuthConfigError, AuthentikAuthMiddleware, AuthentikSettings
 from app.middleware.security_headers import SecurityHeadersMiddleware, sign_in_origin
@@ -104,7 +104,9 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     """
     settings = load_settings()
     init_schema(settings.sqlite_path)
+    idle = hold_open(settings.sqlite_path)  # keeps reads working on a full disk
     scheduler = build_scheduler(settings) if settings.scheduler_enabled else None
+    _app.state.scheduler = scheduler  # read by the admin refresh status
     clear_shutdown()
     if scheduler is not None:
         scheduler.start()  # pyright: ignore[reportUnknownMemberType]  # untyped APScheduler 3
@@ -117,6 +119,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
         request_shutdown()
         if scheduler is not None:
             scheduler.shutdown(wait=False)  # pyright: ignore[reportUnknownMemberType]
+        idle.close()
 
 
 app: FastAPI = FastAPI(

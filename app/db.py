@@ -178,6 +178,23 @@ MIGRATIONS: tuple[tuple[int, str], ...] = (
         ALTER TABLE entities ADD COLUMN compliance_status TEXT;
         """,
     ),
+    (
+        4,
+        # How long each run took; when each fetched dataset was last brought
+        # up to date (a refresh can rightly store no rows, so the rows cannot
+        # say); and when each stale-data warning was last logged.
+        """
+        ALTER TABLE refresh_log ADD COLUMN duration_ms INTEGER;
+        CREATE TABLE dataset_refresh (
+            dataset       TEXT PRIMARY KEY,
+            refreshed_at  TEXT NOT NULL
+        );
+        CREATE TABLE stale_warnings (
+            subject    TEXT PRIMARY KEY,
+            warned_at  TEXT NOT NULL
+        );
+        """,
+    ),
 )
 
 
@@ -295,6 +312,29 @@ def init_schema(path: str) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def hold_open(path: str) -> sqlite3.Connection:
+    """Open an idle connection to keep for as long as the app runs.
+
+    Every query opens and closes its own connection, and closing the last one
+    deletes the ``-wal`` and ``-shm`` files. With the disk full they cannot be
+    created again, so every page would fail although the data is readable.
+    The connection holds no transaction, so automatic checkpoints still run.
+
+    #EDGE: external resources: a start with the disk already full still fails
+    in ``init_schema``. #VERIFY: tests/unit/test_full_disk.py covers a disk
+    that fills while the app runs.
+
+    Args:
+        path (str): SQLite database file path.
+
+    Returns:
+        sqlite3.Connection: The open connection; the caller closes it.
+    """
+    conn = connect_sync(path)
+    conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+    return conn
 
 
 def sqlite_path() -> str:

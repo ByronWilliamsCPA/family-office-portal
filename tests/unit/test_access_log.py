@@ -7,6 +7,9 @@ from __future__ import annotations
 import asyncio
 import importlib
 import logging
+import subprocess
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -152,6 +155,18 @@ async def test_a_real_server_does_not_log_the_query(
 @pytest.mark.usefixtures("portal_env")
 def test_starting_the_app_installs_the_filter() -> None:
     """The production entry point is what adds it."""
-    importlib.import_module("app.main")
-    kinds = {type(item) for item in logging.getLogger("uvicorn.access").filters}
-    assert DropQueryString in kinds
+    # A fresh interpreter: in this one an earlier test has installed it already,
+    # so importing the app here would prove nothing.
+    code = (
+        "import logging, app.main\n"
+        "print([type(f).__name__ for f in logging.getLogger('uvicorn.access').filters])"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=Path(__file__).resolve().parents[2],
+        timeout=60,
+    )
+    assert DropQueryString.__name__ in done.stdout

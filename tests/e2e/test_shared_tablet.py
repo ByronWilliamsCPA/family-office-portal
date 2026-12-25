@@ -9,6 +9,7 @@ button) and that a live search is still there after Back. Opt-in: run with
 
 from __future__ import annotations
 
+import contextlib
 import re
 from typing import TYPE_CHECKING
 
@@ -20,7 +21,7 @@ from tests.e2e.conftest import VIEWPORT
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from playwright.sync_api import Browser, Page
+    from playwright.sync_api import Browser, Page, Route
 
     from tests.e2e.conftest import ConsolePage, PortalServer
 
@@ -204,6 +205,37 @@ def test_switching_the_view_keeps_the_search_on_back(
         "aria-current", "page"
     )
     assert cp.errors == []
+
+
+def test_a_slow_empty_search_does_not_undo_a_view_switch(
+    open_page: Callable[..., ConsolePage], portal: PortalServer
+) -> None:
+    """A search still on its way cannot put the address back to the old view."""
+    cp = open_page()
+    page = cp.page
+    held: list[Route] = []
+
+    def hold_the_first_empty_search(route: Route) -> None:
+        if not held and "q=&" in route.request.url:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.goto(f"{portal.base_url}/documents")
+    _search_box(page).press_sequentially("Policy")
+    expect(page).to_have_url(re.compile(r"q=Policy"))
+    page.route("**/documents/search?**", hold_the_first_empty_search)
+    with page.expect_request(re.compile(r"/documents/search\?q=&")):
+        _search_box(page).fill("")
+    page.get_by_role("link", name="By entity").click()
+    expect(page).to_have_url(f"{portal.base_url}/documents?view=entity")
+    page.wait_for_timeout(300)
+    # The page may have dropped the held request by now; a late answer is the
+    # case under test either way.
+    with contextlib.suppress(Error):
+        held[0].continue_()
+    page.wait_for_timeout(500)
+    assert page.url == f"{portal.base_url}/documents?view=entity"
 
 
 @pytest.mark.parametrize("start", ["/documents", "/documents?view=entity"])

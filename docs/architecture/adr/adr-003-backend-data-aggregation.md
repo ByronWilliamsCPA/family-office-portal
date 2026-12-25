@@ -5,6 +5,7 @@
 > **Amended**: 2026-09-30 (optional, keyed backend connections; see "Amendment 2026-09-30" below)
 > **Amended**: 2026-10-05 (balance intake writer; see "Amendment 2026-10-05" below)
 > **Amended**: 2026-11-04 (documents source and refresh cadences; see "Amendment 2026-11-04" below)
+> **Amended**: 2026-12-25 (refresh reliability and admin status; see "Amendment 2026-12-25" below)
 > **Related**: [ADR-007](adr-007-live-document-file-proxy.md) records a bounded exception:
 > document preview and download stream the file from llc-manager per request;
 > [ADR-009](adr-009-chat-live-model-call.md) records another: the question panel
@@ -351,3 +352,88 @@ at all: the intake of the 2026-10-05 amendment delivers them.
 - #ASSUME the staleness thresholds in `app/cache.py` are unchanged.
   #VERIFY `STALENESS_HOURS` in `app/cache.py` still matches this table when a
   cadence changes.
+
+## Amendment 2026-12-25: refresh reliability and admin status
+
+> **Status**: Accepted
+> **Amends**: the original text above and the earlier amendments, which are
+> left intact for the record. Where they differ, this amendment takes
+> precedence.
+
+### What changed
+
+The pattern holds, but the refresh side could fail without anyone who can fix
+it finding out, or without recovering on its own:
+
+- A job that started more than a second late was dropped for a whole interval,
+  and a backend that was still starting after a host restart was not asked
+  again until the next run.
+- Freshness was read from the cached rows, so a refresh that rightly stored no
+  rows looked like a feed that had never worked.
+- A row edited upstream while pages were being read could move between pages,
+  and the cache was replaced with one row twice and another missing.
+- Some errors left no record, one incomplete entity froze all of them, and a
+  response sent very slowly held its job open for good.
+- The admin status listed only services that had run, and nothing outside the
+  family's tablets said that data had stopped updating.
+
+### Decision
+
+Running the jobs:
+
+- Every job may start up to one hour late; late runs are merged into one.
+- A refresh that could not get an answer (connection error, timeout or 5xx)
+  runs again after 5 and then 15 minutes. That is at most two extra runs per
+  job until it succeeds again. A run that already waited out a rate limit gets
+  none, and nothing new is scheduled during shutdown. Manual triggers are not
+  retried.
+- A response body must finish within six times `BACKEND_TIMEOUT_SECONDS` of its
+  headers arriving and stay under 32 MiB. The size is counted as received, so
+  the request asks for an uncompressed answer.
+
+What a refresh stores:
+
+- When several pages hold fewer different rows than the announced total, the
+  list is read once more. A second read with the same IDs and total means the
+  backend itself repeats a row, so the list is accepted. Reads that differ
+  mean rows are moving, so the refresh fails and keeps the old cache.
+- A pulled dataset is as fresh as its last successful refresh, recorded in
+  `dataset_refresh`. The `fetched_at` columns stay, and are used until a record
+  exists. Balances keep the per-provider rule.
+- An entity without a usable ID or name is skipped and counted in the log. An
+  answer with no usable entity fails and keeps the old cache. The same applies
+  to documents and their ID and title. An empty list is still an update.
+- Every failure is recorded. An error the code does not expect is recorded by
+  its class name only. Each run records how long it took.
+
+Telling someone:
+
+- `GET /admin/refresh-status` lists every known service with a state
+  (`not_connected`, `never_run`, `ok`, `failing` or `stale`), its last success
+  and last error however old, the last duration, the next run, the balance
+  providers that are out of date, and whether the scheduler is running. It
+  stays Admin only, and `/health` still says nothing about data.
+- An hourly `check_stale_data` job, first run ten minutes after start-up, logs
+  one `data_stale` WARNING at most once a day for each stale dataset and
+  balance provider, with the name and age only.
+- The daily job also removes `refresh_log` rows older than 180 days, keeping
+  each service's newest success and newest error.
+
+Schema migration 4 adds `refresh_log.duration_ms` and the `dataset_refresh` and
+`stale_warnings` tables. The app also keeps one idle database connection open
+while it runs, so cached pages stay readable when the disk is full.
+
+### Consequences of the amendment
+
+- A warning in the log reaches nobody by itself. #ASSUME: external resources:
+  the deployment forwards `data_stale` to someone who can act. #VERIFY with
+  homelab-infra that an alert rule exists.
+- #ASSUME: timing: a whole page or summary arrives within the body time limit.
+  #VERIFY in `refresh_log` after the first real refreshes.
+- #ASSUME: data integrity: each backend orders its list without ties. An order
+  that repeats one row and drops another in the same way on every read cannot
+  be told from a real duplicate, and the dropped row leaves the cache.
+  #VERIFY with each backend.
+- A backend or proxy that compresses although asked not to can expand past the
+  size limit.
+- The retry count and schedule live in memory, so a restart starts them again.

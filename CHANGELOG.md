@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Hardened
 
+- Backend responses are limited in total read time and size, so a trickled or oversized response cannot hold a refresh job open; refresh requests ask for uncompressed answers
+- Encoding errors and unforeseen errors are stored by class name only, and the refresh log is written under the write lock
+- A document sent twice stays hidden from Viewers when either copy is marked confidential
 - Pages are no longer kept by the browser: every response outside `/static/` is `private, no-store`, and htmx keeps no page history, so Back after sign-out or a change of user shows nothing from before. Styles and scripts are kept but checked on each use, so a new release is not shown with old ones
 - The content security policy now allows only the portal's own script files (eval stays allowed for htmx)
 - Search words are cut from the server's request log
@@ -18,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Corrected
 
+- A dead feed no longer drops out of the admin status, and its last success is no longer forgotten after about six days
+- A successful refresh with no rows now shows a "Last updated" time instead of "Not updated yet"
+- A row edited upstream while pages were being read can no longer silently replace another row in the cache, and a backend that always repeats one row no longer fails every refresh
+- A documents answer with no usable item keeps the cached documents and records an error, instead of emptying the list
+- Scheduled refreshes that start more than a second late now run instead of being dropped for a whole interval
+- Refresh failures such as a malformed backend URL now always leave a refresh log entry
+- Cached pages stay readable when the disk fills up while the app is running
 - After a sign-in expires, pressing Enter in the document search now reaches the sign-in page instead of doing nothing
 - The vendored htmx file matches its published checksum again, and a test pins every vendored script
 - Home no longer says "Nothing is due soon." when it has no due dates or statuses to base that on, or while a person or household is overdue or due soon; overdue entities with no date are now listed, first
@@ -35,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Early retries 5 and 15 minutes after a refresh fails because the backend could not be reached, timed out or answered 5xx
+- A daily `data_stale` warning in the log for each dataset or balance provider that has stopped updating, with its name and age only
+- Admin refresh status: a state for each service, last duration, next run time, out-of-date balance providers and whether the scheduler is running (new fields; existing names unchanged)
+- Schema migration 4: `refresh_log.duration_ms` and the `dataset_refresh` and `stale_warnings` tables
 - The entity page shows the registered agent when one is on file
 - Under the 90 day trend on Home and Finances, a sentence says when the list of accounts changed, so a newly connected or closed account is not read as a gain or loss
 - Home has an "Ask a question" link beside the heading that jumps to the question box
@@ -107,6 +121,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The admin refresh status lists every known service, including ones that never ran or are not connected
+- Refresh log rows older than 180 days are removed, except each service's newest success and newest error
+- An entity without a usable id or name is skipped and counted instead of failing the whole entity refresh
 - A refused request shows a short page that suggests signing in again, with a link to the home page, instead of the words "Access denied"
 - A live document search updates the page address, so it is still there after Back. Answers in the question panel no longer come back after leaving Home
 - With JavaScript off, pressing Back to an answered question shows the browser's prompt to send the question again, because no copy of the page is kept; a second Back returns to Home

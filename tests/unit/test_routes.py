@@ -151,14 +151,17 @@ async def test_entities_index_returns_html(
     assert response.status_code == 200
 
 
-async def test_admin_refresh_status_returns_empty_entries(
+async def test_admin_refresh_status_without_history(
     client: AsyncClient, admin_headers: dict[str, str]
 ) -> None:
-    """With no refresh history, the status list is empty."""
+    """With no refresh history, every service is listed with no runs."""
     async with client as ac:
         response = await ac.get("/admin/refresh-status", headers=admin_headers)
     assert response.status_code == 200
-    assert response.json() == {"entries": []}
+    entries = response.json()["entries"]
+    assert len(entries) == 6
+    assert all(e["last_success_at"] is None for e in entries)
+    assert all(e["last_error_at"] is None for e in entries)
 
 
 async def test_admin_refresh_status_summarizes_log(
@@ -184,8 +187,7 @@ async def test_admin_refresh_status_summarizes_log(
         conn.commit()
     async with client as ac:
         response = await ac.get("/admin/refresh-status", headers=admin_headers)
-    (entry,) = response.json()["entries"]
-    assert entry["service"] == "llc-manager"
+    (entry,) = [e for e in response.json()["entries"] if e["service"] == "llc-manager"]
     assert entry["last_success_at"] == "2026-09-27T01:00:00+00:00"
     assert entry["last_error_message"] == "HTTPStatusError: 500"
     assert entry["is_stale"] is True

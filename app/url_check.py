@@ -17,7 +17,7 @@ import httpx
 # ASCII control characters are the codes below the space and DEL.
 _SPACE = 0x20
 _DELETE = 0x7F
-# One part of a host name between dots: letters of any script, digits, "-" and
+# One part of a host name between dots, in ASCII form: letters, digits, "-" and
 # "_" (container names use it), no longer than DNS allows.
 _LABEL = re.compile(r"[\w-]{1,63}")
 
@@ -26,7 +26,8 @@ def _is_host(host: str) -> bool:
     """Say whether a host the client accepted is one it can also reach out to.
 
     Args:
-        host (str): The host as ``urlsplit`` reads it, without brackets.
+        host (str): The host in the ASCII form the client sends, without
+            brackets.
 
     Returns:
         bool: False for a space or other stray character, or an empty or
@@ -60,9 +61,13 @@ def is_http_url(url: str) -> bool:
     try:
         parts = urlsplit(url.strip())
         _ = parts.port  # raises ValueError for a port that is not 0-65535
-        # The client's own reading of the host, which refuses a broken "xn--"
-        # name that looks fine otherwise.
-        _ = httpx.URL(url.strip()).host
+        client_url = httpx.URL(url.strip())
+        # Decoding the host is what refuses a broken "xn--" name that looks
+        # fine otherwise.
+        _ = client_url.host
+        # The ASCII form is what gets checked below, because a name in another
+        # script can hold marks that are not letters.
+        sent_host = client_url.raw_host.decode("ascii")
     except (ValueError, httpx.InvalidURL):
         return False
     return (
@@ -70,5 +75,5 @@ def is_http_url(url: str) -> bool:
         # A doubled scheme, "http://http://name", reads as the host "http"
         # followed by an empty port.
         and not parts.netloc.endswith(":")
-        and _is_host(parts.hostname or "")
+        and _is_host(sent_host)
     )

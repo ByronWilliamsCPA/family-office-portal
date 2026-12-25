@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, status
 from fastapi.responses import HTMLResponse
@@ -13,26 +13,93 @@ from starlette.responses import (
 )
 
 from app import cache
+from app.config import Settings, load_settings
 from app.models import (
     RefreshLogEntry,
     RefreshStatusResponse,
     RefreshTriggerRequest,
     RefreshTriggerResponse,
+    ServiceState,
 )
 from app.origin import refuse_cross_origin
-from app.scheduler import TRIGGERS
+from app.scheduler import (
+    SERVICES,
+    TRIGGERS,
+    ServiceSpec,
+    next_run_times,
+    scheduler_is_running,
+)
 from app.templating import render
+
+if TYPE_CHECKING:
+    import aiosqlite
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
-# refresh_log service name -> cached dataset it fills.
-_SERVICE_DATASETS: dict[str, str] = {
-    "llc-manager": "entities",
-    "pp-security-master": "holdings",
-    "xero_crypto": "positions",
-    "llc-manager-documents": "documents",
-    "balances": "balances",
-}
+# The snapshot runs once a day, so one missed day is allowed before it counts
+# as stale.
+_SNAPSHOT_STALE_HOURS = 48
+
+
+def _is_connected(service: ServiceSpec, settings: Settings) -> bool:
+    if service.backend is not None:
+        return settings.is_connected(service.backend)
+    if service.name == "balances":
+        return settings.balance_intake_enabled()
+    return True
+
+
+async def _entry(
+    service: ServiceSpec, runs: list[aiosqlite.Row], settings: Settings
+) -> RefreshLogEntry:
+    """Summarize one service from its newest success and error rows.
+
+    Args:
+        service (ServiceSpec): The service.
+        runs (list[aiosqlite.Row]): Its newest success and newest error.
+        settings (Settings): Current settings, to tell whether it is connected.
+
+    Returns:
+        RefreshLogEntry: The summary, without its next run time.
+    """
+    success = next((r for r in runs if r["status"] == "success"), None)
+    error = next((r for r in runs if r["status"] == "error"), None)
+    newest = max(runs, key=lambda r: int(r["id"]), default=None)
+    if service.datasets:
+        dataset = service.datasets[0]
+        stale = await cache.is_stale(dataset, cache.STALENESS_HOURS[dataset])
+    else:
+        stale = cache.is_older_than(
+            cache.parse_timestamp_or_none(success["ran_at"]) if success else None,
+            _SNAPSHOT_STALE_HOURS,
+        )
+    providers: list[str] = []
+    if service.name == "balances":
+        times = await cache.get_balance_provider_times()
+        providers = [
+            provider
+            for provider, delivered in times.items()
+            if cache.is_older_than(delivered, cache.STALENESS_HOURS["balances"])
+        ]
+    state: ServiceState
+    if not _is_connected(service, settings):
+        state = "not_connected"
+    elif newest is None:
+        state = "never_run"
+    elif newest["status"] == "error":
+        state = "failing"
+    else:
+        state = "stale" if stale else "ok"
+    return RefreshLogEntry(
+        service=service.name,
+        last_success_at=str(success["ran_at"]) if success else None,
+        last_error_at=str(error["ran_at"]) if error else None,
+        last_error_message=error["message"] if error else None,
+        is_stale=stale,
+        state=state,
+        last_duration_ms=newest["duration_ms"] if newest else None,
+        stale_providers=providers,
+    )
 
 
 @router.get(
@@ -40,34 +107,33 @@ _SERVICE_DATASETS: dict[str, str] = {
     summary="Per-service refresh log",
     status_code=status.HTTP_200_OK,
 )
-async def refresh_status() -> RefreshStatusResponse:
-    """Return the latest success and failure per backend service.
+async def refresh_status(request: Request) -> RefreshStatusResponse:
+    """Return the state, last success and last failure of every service.
 
-    Authentication: Admin only (ADR-005). Services that have never run are
-    omitted.
+    Authentication: Admin only (ADR-005).
+
+    Args:
+        request (Request): Current request.
 
     Returns:
-        RefreshStatusResponse: One entry per service that has run.
+        RefreshStatusResponse: One entry per known service, and whether the
+        scheduler is running.
     """
-    entries: dict[str, RefreshLogEntry] = {}
+    settings = load_settings()
+    runs: dict[str, list[aiosqlite.Row]] = {}
     for row in await cache.get_refresh_log():
-        service = str(row["service"])
-        entry = entries.get(service)
-        if entry is None:
-            dataset = _SERVICE_DATASETS.get(service)
-            stale = (
-                await cache.is_stale(dataset, cache.STALENESS_HOURS[dataset])
-                if dataset
-                else False
-            )
-            entry = RefreshLogEntry(service=service, is_stale=stale)
-            entries[service] = entry
-        if row["status"] == "success" and entry.last_success_at is None:
-            entry.last_success_at = str(row["ran_at"])
-        if row["status"] == "error" and entry.last_error_at is None:
-            entry.last_error_at = str(row["ran_at"])
-            entry.last_error_message = row["message"]
-    return RefreshStatusResponse(entries=list(entries.values()))
+        runs.setdefault(str(row["service"]), []).append(row)
+    # Absent when the scheduler is switched off.
+    scheduler = getattr(request.app.state, "scheduler", None)
+    running = scheduler is not None and scheduler_is_running(scheduler)
+    upcoming = next_run_times(scheduler) if scheduler is not None and running else {}
+    entries: list[RefreshLogEntry] = []
+    for service in SERVICES:
+        entry = await _entry(service, runs.get(service.name, []), settings)
+        next_run = upcoming.get(service.job) if service.job else None
+        entry.next_run_at = next_run.isoformat() if next_run else None
+        entries.append(entry)
+    return RefreshStatusResponse(entries=entries, scheduler_running=running)
 
 
 @router.post(

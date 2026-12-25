@@ -22,7 +22,7 @@
   <input id="document-search" name="q" type="search" maxlength="200" value="{{ query or '' }}"
          class="w-full rounded-lg border border-stone-300 px-4 py-3"
          hx-get="/documents/search" hx-include="[name='view']"
-         hx-trigger="input changed delay:300ms, search, htmx:afterSettle[this.value.length > 0] from:#folders delay:1ms"
+         hx-trigger="input changed delay:300ms, search, htmx:afterSettle from:#folders delay:1ms"
          hx-target="#search-results" hx-push-url="false" hx-sync="this:replace" autocomplete="off">
 </form>
 <p id="documents-problem" class="mb-6 text-amber-800" role="alert" hidden>This list could not be updated. <a class="inline-block py-2 text-blue-800 underline" href="/documents">Open the Documents page again</a>. You may be asked to sign in.</p>
