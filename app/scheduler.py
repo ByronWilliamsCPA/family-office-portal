@@ -649,11 +649,10 @@ def _get_items(
         list[dict[str, Any]]: All items across pages.
 
     Raises:
-        TypeError: If the payload is neither a list nor a paged object.
-        ValueError: If the pages stop short, or two reads in a row hold fewer
-            than ``total`` distinct rows and not the same ones. The refresh
-            then fails and the previous cached rows are kept, rather than
-            replacing them with a partial set.
+        ValueError: If two reads in a row hold fewer than ``total`` distinct
+            rows and not the same ones. The refresh then fails and the previous
+            cached rows are kept, rather than replacing them with a partial
+            set. Errors from ``_read_pages`` pass through.
     """
     budget = _RetryBudget() if budget is None else budget
     earlier: tuple[frozenset[str], int, int] | None = None
