@@ -19,7 +19,10 @@ permissions:
 
 concurrency:
   group: pr-validation-${{ github.ref }}
-  cancel-in-progress: true
+  # An edit to the title or description (review bots edit it) must not cancel a
+  # running validation: the cancelled run reports failed checks. It queues
+  # behind the running one instead. A new push still cancels.
+  cancel-in-progress: ${{ github.event.action != 'edited' }}
 
 jobs:
   pr-validation:
