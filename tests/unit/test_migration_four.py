@@ -107,7 +107,7 @@ def test_upgrade_from_version_three_keeps_a_copy(tmp_db_path: Path) -> None:
 
     db.init_schema(str(tmp_db_path))
 
-    copy = tmp_db_path.with_name(f"{tmp_db_path.name}.before-v4")
+    copy = tmp_db_path.with_name(f"{tmp_db_path.name}.before-upgrade-from-v3")
     assert _dump(copy) == before
     with closing(sqlite3.connect(copy)) as conn:
         assert db.schema_version(conn) == 3
