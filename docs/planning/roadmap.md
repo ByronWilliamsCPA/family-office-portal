@@ -48,7 +48,10 @@ checks on the real tablet.
 | 2026-12-25 | #104 | Checked backup command, a copy before schema upgrades, images published for a version tag, checks at 1366x768 and against the page speed target |
 | 2026-12-25 | #105 | Home puts money and due dates first and says only what is known; people and households leave the Entities list |
 | 2026-12-25 | #106 | Nothing is kept on a shared tablet; an expired sign-in can reach the sign-in page; only the portal's own scripts run |
-| 2026-12-25 | not yet merged | Refresh retries, limits, stale-data warnings and a fuller admin status; documents found by any word and searched inside; clearer question panel answers; documentation matched to the code |
+| 2026-12-25 | #107 | Refresh retries and limits, stale-data warnings and a fuller admin status |
+| 2026-12-25 | #108 | Documents found by any word, their folder or what they say |
+| 2026-12-25 | #109 | Question panel figures, sources and states say what is true |
+| 2026-12-25 | #110 | The portal's log lines written as JSON |
 
 ## Where the code stands (2026-12-25)
 
