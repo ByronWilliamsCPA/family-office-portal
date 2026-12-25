@@ -22,6 +22,7 @@ from fastapi import FastAPI
 from starlette.staticfiles import StaticFiles
 
 from app import __version__
+from app.access_log import install_access_log_filter
 from app.chat.settings import check_chat_settings
 from app.config import (
     BackendConfigError,
@@ -33,7 +34,7 @@ from app.config import (
 from app.db import init_schema
 from app.errors import install_error_handlers
 from app.middleware import AuthConfigError, AuthentikAuthMiddleware, AuthentikSettings
-from app.middleware.security_headers import SecurityHeadersMiddleware
+from app.middleware.security_headers import SecurityHeadersMiddleware, sign_in_origin
 from app.routes import (
     admin,
     balances,
@@ -49,6 +50,10 @@ from app.scheduler import build_scheduler, clear_shutdown, request_shutdown
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+
+# uvicorn has set up its loggers by the time it imports the app, so this is the
+# first moment the filter can be added and before any request is logged.
+install_access_log_filter()
 
 _REQUIRED_ENV_VARS = (
     "AUTHENTIK_JWT_SECRET",
@@ -157,7 +162,9 @@ app: FastAPI = FastAPI(
 
 app.add_middleware(AuthentikAuthMiddleware, settings=_AUTH_SETTINGS)
 # Added last so it is outermost and also covers the 403 pages auth returns.
-app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(
+    SecurityHeadersMiddleware, sign_in=sign_in_origin(_AUTH_SETTINGS.issuer)
+)
 
 
 install_error_handlers(app)

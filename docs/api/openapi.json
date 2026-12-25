@@ -741,7 +741,7 @@
     },
     "/documents/search": {
       "get": {
-        "description": "Return the search results fragment used by the Documents page.\n\nAn empty search returns an empty fragment, so clearing the box clears the\nold results instead of leaving them on the page.\n\nWhen the document service is not connected the fragment says so, as the\nfull page does, instead of listing links that could only answer 503.\n\nArgs:\n    request (Request): Current request.\n    q (LiveSearch): Text to find in document names; may be empty.\n\nReturns:\n    Response: HTML fragment listing matching documents.",
+        "description": "Return the search results fragment used by the Documents page.\n\nAn empty search returns an empty fragment, so clearing the box clears the\nold results instead of leaving them on the page.\n\nWhen the document service is not connected the fragment says so, as the\nfull page does, instead of listing links that could only answer 503.\n\nThe browser keeps no copy of the page, so Back rebuilds it from the\naddress. ``HX-Replace-Url`` makes the address match what is on screen\nwithout adding a step to the history.\n\nArgs:\n    request (Request): Current request.\n    q (LiveSearch): Text to find in document names; may be empty.\n    view (ViewChoice): Folder view shown under the results.\n\nReturns:\n    Response: HTML fragment listing matching documents.",
         "operationId": "documents_search_documents_search_get",
         "parameters": [
           {
@@ -754,6 +754,22 @@
               "description": "Text to find in names; empty when the box was cleared.",
               "maxLength": 200,
               "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group folders by category (default) or by entity.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "category",
+              "description": "Group folders by category (default) or by entity.",
+              "enum": [
+                "category",
+                "entity"
+              ],
+              "title": "View",
               "type": "string"
             }
           }

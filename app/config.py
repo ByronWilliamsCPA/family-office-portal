@@ -14,7 +14,8 @@ without clearing a cache.
 Each backend is an optional pair: ``BACKEND_<NAME>_URL`` and
 ``BACKEND_<NAME>_API_KEY``. A backend whose URL is unset is "not connected":
 its refresh jobs skip and its pages say so. A backend whose URL is set must
-also have a non-blank key, and ``check_backends`` enforces that at startup.
+also have a non-blank key, and the URL must be http or https with a host and a
+usable port; ``check_backends`` enforces both at startup.
 ``BackendConnection`` can only be built with both a URL and a key, so no
 outbound request to a backend can be made without its key header.
 
@@ -37,6 +38,8 @@ import structlog
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.url_check import is_http_url
+
 logger = structlog.get_logger(__name__)
 
 _NO_API_KEY = SecretStr("")
@@ -46,7 +49,7 @@ MIN_INTAKE_KEY_LENGTH = 32
 
 
 class BackendConfigError(ValueError):
-    """A backend URL and API key do not form a usable pair."""
+    """A backend or intake setting cannot be used."""
 
 
 @dataclass(frozen=True)
@@ -327,20 +330,30 @@ def local_today() -> date:
 def check_backends(settings: Settings) -> None:
     """Validate every backend URL and key pair at startup.
 
-    A URL without a usable key is an error. A key without a URL is allowed
-    and logged at info level, because the backend is simply not connected.
+    A URL without a usable key is an error, and so is a URL that no request
+    could be sent to: that typo would otherwise show a section as connected
+    but never updated. A key without a URL is allowed and logged at info
+    level, because the backend is simply not connected.
 
     Args:
         settings (Settings): Settings to check.
 
     Raises:
         BackendConfigError: If any URL is set while its key is unset, empty
-            or whitespace. The message names every such key variable.
+            or whitespace, or is not an http or https URL with a host and a
+            usable port. The message names every such variable and never
+            includes a value.
     """
     problems: list[str] = []
     for spec in BACKENDS:
         has_url = settings.is_connected(spec.name)
         has_key = bool(settings.backend_key(spec.name))
+        # A URL can hold a password, so only the variable name is reported.
+        if has_url and not is_http_url(settings.backend_url(spec.name)):
+            problems.append(
+                f"{spec.url_var} must be an http or https URL with a host "
+                "and a valid port"
+            )
         if has_url and not has_key:
             problems.append(f"{spec.key_var} must be set when {spec.url_var} is set")
         elif has_key and not has_url:

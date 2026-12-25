@@ -10,7 +10,10 @@
 {{ freshness(updated, stale) }}
 {# A live search or view switch that fails (sign-in ran out, no connection, an
    error status) shows the hidden sentence below instead of doing nothing, and
-   removes earlier search results, which do not match what is in the box. #}
+   removes earlier search results, which do not match what is in the box.
+   The browser keeps no copy of the page, so Back rebuilds it from the address:
+   each search answer puts the words and view there, and a view switch made
+   while words are in the box searches again so the words are not dropped. #}
 <div hx-on::before-request="document.getElementById('documents-problem').hidden = true"
      hx-on::response-error="document.getElementById('documents-problem').hidden = false; document.getElementById('search-results').replaceChildren()"
      hx-on::send-error="document.getElementById('documents-problem').hidden = false; document.getElementById('search-results').replaceChildren()">
@@ -18,7 +21,8 @@
   <label for="document-search" class="block mb-2">Find a document by name</label>
   <input id="document-search" name="q" type="search" maxlength="200" value="{{ query or '' }}"
          class="w-full rounded-lg border border-stone-300 px-4 py-3"
-         hx-get="/documents/search" hx-trigger="input changed delay:300ms, search"
+         hx-get="/documents/search" hx-include="[name='view']"
+         hx-trigger="input changed delay:300ms, search, htmx:afterSettle[this.value.length > 0] from:#folders delay:1ms"
          hx-target="#search-results" hx-push-url="false" hx-sync="this:replace" autocomplete="off">
 </form>
 <p id="documents-problem" class="mb-6 text-amber-800" role="alert" hidden>This list could not be updated. <a class="inline-block py-2 text-blue-800 underline" href="/documents">Open the Documents page again</a>. You may be asked to sign in.</p>

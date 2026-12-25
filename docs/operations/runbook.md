@@ -92,7 +92,7 @@ with `docker logs <portal-container>`.
 | --- | --- | --- |
 | `Missing required environment variable:` | One of `AUTHENTIK_JWT_SECRET`, `AUTHENTIK_ISSUER`, `AUTHENTIK_AUDIENCE`, `SQLITE_PATH` is unset or empty | Yes |
 | `Invalid authentication configuration:` | `AUTHENTIK_JWT_SECRET` is shorter than 32 characters, still the stack placeholder, or has leading or trailing whitespace; or `FO_ADMIN_GROUP` and `FO_VIEWER_GROUP` are the same | Yes |
-| `Invalid backend configuration:` | A backend URL is set without its key (all four `BACKEND_*_URL` and `BACKEND_*_API_KEY` pairs are checked); or `BALANCE_INTAKE_API_KEY` is set but too short, not printable ASCII, or equal to `AUTHENTIK_JWT_SECRET` | Yes |
+| `Invalid backend configuration:` | A backend URL is set without its key (all four `BACKEND_*_URL` and `BACKEND_*_API_KEY` pairs are checked); a `BACKEND_*_URL` is not an http or https URL with a usable host and port; or `BALANCE_INTAKE_API_KEY` is set but too short, not printable ASCII, or equal to `AUTHENTIK_JWT_SECRET` | Yes |
 | `Invalid chat configuration:` | `LLM_BASE_URL` is set without `LLM_API_KEY`, is not an http or https URL, the key is not ASCII, `LLM_TIMEOUT_SECONDS` is not a number above zero, `CHAT_RATE_LIMIT_PER_MINUTE` is above `CHAT_RATE_LIMIT_PER_HOUR`, or another chat setting does not parse (for example `CHAT_ENABLED_FOR` other than `admin`, `all` or `none`, or a rate limit that is not a whole number above zero) | Yes |
 
 The messages never contain a value. A key with no URL is allowed and logged at info
@@ -571,6 +571,17 @@ Confirm one delivery succeeds afterwards.
 - Rotate on the cadence in `SECURITY.md`, and at once if exposure is suspected.
 - The portal logs no key, token, balance, document text or question text; do not
   add any to logs, tickets or notes.
+
+## Shared tablets and expired sign-ins
+
+- The portal cuts the query string from its own request log, so search words are
+  not written there. Check that the reverse proxy's access log does the same, and
+  do not run uvicorn with `--log-level trace`.
+- A `sign_in_origin_unusable` warning means `AUTHENTIK_ISSUER` is not a plain web
+  address, so a form sent after the sign-in expired cannot reach the sign-in page.
+- After a deployment, check on the tablet: let a session expire and press Enter in
+  the document search (the sign-in page must appear); sign out and press Back (no
+  figures or names may show).
 
 ## Troubleshooting
 

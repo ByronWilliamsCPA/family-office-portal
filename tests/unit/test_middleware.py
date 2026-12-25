@@ -249,7 +249,35 @@ async def test_missing_header_is_rejected(auth_settings: AuthentikSettings) -> N
     """No ``X-authentik-jwt`` header means no access."""
     response = await _get(auth_settings)
     assert response.status_code == 403
-    assert response.text == "Access denied"
+    assert response.headers["content-type"].startswith("text/html")
+    assert "You may need to sign in again." in response.text
+    assert 'href="/"' in response.text
+
+
+async def test_every_refusal_reads_the_same(
+    auth_settings: AuthentikSettings,
+    jwt_factory: Callable[..., str],
+) -> None:
+    """The page never says which check failed, or who was asking."""
+    refused: list[tuple[str, str | None]] = [
+        ("/whoami", None),
+        ("/whoami", "not-a-token"),
+        ("/whoami", jwt_factory(claims={"exp": int(time.time()) - 600})),
+        ("/whoami", jwt_factory(claims={"aud": "someone-else"})),
+        ("/whoami", jwt_factory(claims={"groups": ["homelab"]})),
+        ("/admin/thing", jwt_factory()),
+    ]
+    bodies: list[str] = []
+    for path, token in refused:
+        headers = {} if token is None else {JWT_HEADER: token}
+        response = await _get(auth_settings, path, headers)
+        assert response.status_code == 403
+        if token is not None:
+            assert token not in response.text
+        bodies.append(response.text)
+    assert len(set(bodies)) == 1
+    for word in ("viewer", "token", "expired", "group", "admin", "example.com"):
+        assert word not in bodies[0].lower()
 
 
 async def test_empty_header_is_rejected(auth_settings: AuthentikSettings) -> None:

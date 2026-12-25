@@ -9,11 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Hardened
 
+- Pages are no longer kept by the browser: every response outside `/static/` is `private, no-store`, and htmx keeps no page history, so Back after sign-out or a change of user shows nothing from before. Styles and scripts are kept but checked on each use, so a new release is not shown with old ones
+- The content security policy now allows only the portal's own script files (eval stays allowed for htmx)
+- Search words are cut from the server's request log
+- Start-up stops on a mistyped backend or chat model URL (no host, a stray character, a broken name, an empty port), naming the variable and never the value
 - Security: accepted CVE-2026-137940 (pillow `ImageMath` crash) with a dated entry in `docs/known-vulnerabilities.md`, because every released pillow version is affected and no fixed release exists yet. No upload reaches `ImageMath` and TIFF is refused, so the flaw is not reachable; new tests keep that true and keep the ignore lists in the workflows, `pyproject.toml` and the document the same
 - Hardening from the 2026-12-12 security review (L1 to L4). The balance intake refuses an `as_of` or `reconciled_through` date more than one day ahead of today in `DISPLAY_TIMEZONE` (a far-future date would have shown as the newest balance); the one day of slack covers a collector in an earlier time zone. `POST /admin/refresh/{service}` now applies the same cross-site check as the chat route (`app/origin.py`, shared by both), and a test sends a cross-site post to every write route in the OpenAPI document, so a new one is covered by default (only the key-guarded intake is exempt). The `auth_denied` log line escapes control characters in the request path and cuts it at 200 characters. Every response now carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` and a Content-Security-Policy with `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'self'` and `form-action 'self'` (no `script-src`, because htmx `hx-on` attributes need eval); a route that sets its own value keeps it, as the document stream does for its frame. `/docs`, `/redoc` and `/openapi.json` are off; `docs/api/openapi.json` is still generated from `app.openapi()`
 
 ### Corrected
 
+- After a sign-in expires, pressing Enter in the document search now reaches the sign-in page instead of doing nothing
+- The vendored htmx file matches its published checksum again, and a test pins every vendored script
 - Home no longer says "Nothing is due soon." when it has no due dates or statuses to base that on, or while a person or household is overdue or due soon; overdue entities with no date are now listed, first
 - Home's "Coming up" and "Recently added documents", and the entity page, now say when their data was last updated
 - People and households are no longer listed as entities, and a closed entity reads "Inactive" instead of looking live
@@ -101,6 +107,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A refused request shows a short page that suggests signing in again, with a link to the home page, instead of the words "Access denied"
+- A live document search updates the page address, so it is still there after Back. Answers in the question panel no longer come back after leaving Home
+- With JavaScript off, pressing Back to an answered question shows the browser's prompt to send the question again, because no copy of the page is kept; a second Back returns to Home
 - Home shows the account total beside "Coming up" first, then recent documents, the question box, and the detail behind the total. The total is called "Total of our accounts" on Home and Finances and says the home, vehicles and loans are not included
 - The entity status "No date on file" now reads "No upcoming date"
 - The trend chart is shorter, with short month and day labels in larger type

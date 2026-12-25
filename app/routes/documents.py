@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Literal
+from urllib.parse import urlencode
 
 import structlog
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -209,6 +210,23 @@ async def documents_folders(
     )
 
 
+def _page_address(query: str, view: DocumentView) -> str:
+    """Return the Documents page address that shows one search and view.
+
+    Args:
+        query (str): Search text without surrounding space; may be empty.
+        view (DocumentView): ``category`` or ``entity``.
+
+    Returns:
+        str: Relative address; plain when there is nothing to remember.
+    """
+    if query:
+        return f"/documents?{urlencode({'q': query, 'view': view})}"
+    if view != DEFAULT_VIEW:
+        return f"/documents?{urlencode({'view': view})}"
+    return "/documents"
+
+
 @router.get(
     "/search",
     summary="Search documents by name (HTMX partial)",
@@ -218,6 +236,7 @@ async def documents_folders(
 async def documents_search(
     request: Request,
     q: LiveSearch = "",
+    view: ViewChoice = DEFAULT_VIEW,
 ) -> Response:
     """Return the search results fragment used by the Documents page.
 
@@ -227,9 +246,14 @@ async def documents_search(
     When the document service is not connected the fragment says so, as the
     full page does, instead of listing links that could only answer 503.
 
+    The browser keeps no copy of the page, so Back rebuilds it from the
+    address. ``HX-Replace-Url`` makes the address match what is on screen
+    without adding a step to the history.
+
     Args:
         request (Request): Current request.
         q (LiveSearch): Text to find in document names; may be empty.
+        view (ViewChoice): Folder view shown under the results.
 
     Returns:
         Response: HTML fragment listing matching documents.
@@ -242,13 +266,15 @@ async def documents_search(
         if query
         else []
     )
-    return render(
+    response = render(
         request,
         "partials/document_results.html",
         section="documents",
         query=query,
         documents=results,
     )
+    response.headers["HX-Replace-Url"] = _page_address(query, view)
+    return response
 
 
 _FILE_RESPONSES: dict[int | str, dict[str, str]] = {

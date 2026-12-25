@@ -202,8 +202,8 @@ async def test_html_pages_carry_security_headers(client: AsyncClient) -> None:
     assert "frame-ancestors 'none'" in policy
     assert "object-src 'none'" in policy
     assert "base-uri 'self'" in policy
-    # htmx hx-on attributes need eval, so no script-src is set.
-    assert "script-src" not in policy
+    # Only the portal's own script files; htmx hx-on attributes need eval.
+    assert "script-src 'self' 'unsafe-eval';" in policy
 
 
 async def test_error_pages_carry_security_headers(client: AsyncClient) -> None:

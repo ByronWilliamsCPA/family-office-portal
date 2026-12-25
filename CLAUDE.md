@@ -74,6 +74,7 @@ app/
                        # prompt, image prep, model client, answer rendering,
                        # and the per-user question limiter (limits.py)
   middleware/          # Authentik forward-auth JWT validation middleware (ADR-005)
+  access_log.py        # Cuts query strings from uvicorn log lines
   routes/              # One module per section: home, documents, finances,
                        # portfolio, entities, health, admin; plus balances
                        # (POST /api/v1/balances, the key-authenticated intake)
@@ -240,6 +241,14 @@ The Authentik middleware must:
 The document routes, not the middleware, hide documents marked confidential
 from Viewers; only Admins see them.
 
+Pages must leave nothing behind on a shared tablet. Every response outside
+`/static/` is `Cache-Control: private, no-store` unless the route sets its own
+(static files are `no-cache`, so a release reaches the tablet),
+htmx `historyCacheSize` stays 0, and query strings are never logged. A refusal
+is one self-contained 403 page with the same words for every reason. The CSP
+allows only the portal's own script files (eval stays allowed for htmx) and
+posts forms only to the portal and the `AUTHENTIK_ISSUER` origin.
+
 Never implement password-based auth, OAuth flows, or session cookies.
 
 ## Data layer rules
@@ -369,7 +378,8 @@ Backends are optional pairs, `BACKEND_<NAME>_URL` plus `BACKEND_<NAME>_API_KEY`,
 for `LLC_MANAGER`, `PP_SECURITY`, `XERO_CRYPTO` and `DATA_INGESTOR` (settings and
 startup checks only; no client calls data-ingestor yet). Startup exits 1, naming
 the key variable, when a URL is set and its key is unset, empty or whitespace. A
-key with no URL is allowed and logged at info level. A backend with no URL is
+key with no URL is allowed and logged at info level. A set URL that is not http
+or https with a usable host and port also exits 1. A backend with no URL is
 "not connected": its refresh jobs skip and its pages show "Not connected yet"
 (see the ADR-003 amendment of 2026-09-30).
 
@@ -397,7 +407,9 @@ no value.
 - **Plain English**: no raw identifiers (EIN, state IDs, UUIDs) visible to primary
   users in list or detail views.
 - **Back button**: must always work. Never use `history.pushState` patterns that break
-  standard browser navigation.
+  standard browser navigation. One accepted exception: with JavaScript off, Back
+  to an answered question shows the browser's resend prompt (ADR-009, amendment
+  2026-12-25), because pages are never kept.
 - **JavaScript**: HTMX, Chart.js, and small first-party scripts in `static/` that
   only draw a chart from data already in the page (`static/balance_trend.js`).
   No other libraries. All content must be readable with JavaScript disabled

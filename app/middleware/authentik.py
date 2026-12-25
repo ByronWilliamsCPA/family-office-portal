@@ -8,10 +8,11 @@ portal. This middleware trusts only the signed ``X-authentik-jwt`` header: it
 verifies the HS256 signature with the proxy provider's client secret, checks
 ``iss``, ``aud``, ``exp`` (plus ``nbf`` and ``iat`` when present) with a
 ``JWT_LEEWAY_SECONDS`` clock-skew allowance, and maps the ``groups`` claim
-to a portal role. Every failure returns 403 (fail closed). ``/health`` and
-``/static/`` are public, and ``POST /api/v1/balances`` (exact method and
-path) is passed to its route, which answers 401 or 404 by its own key check
-instead (ADR-005 amendment 2026-10-05).
+to a portal role. Every failure returns 403 (fail closed) with one page that
+reads the same whatever failed. ``/health`` and ``/static/`` are public, and
+``POST /api/v1/balances`` (exact method and path) is passed to its route, which
+answers 401 or 404 by its own key check instead (ADR-005 amendment
+2026-10-05).
 
 #CRITICAL: security: the plain ``X-authentik-username``,
 ``X-authentik-groups`` and ``X-authentik-email`` headers are never read,
@@ -43,7 +44,7 @@ from typing import TYPE_CHECKING, Any, cast
 import jwt
 import structlog
 from starlette.datastructures import Headers
-from starlette.responses import PlainTextResponse
+from starlette.responses import HTMLResponse
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -428,14 +429,50 @@ def authenticate(
     return principal_from_claims(claims, settings)
 
 
-def _denied() -> PlainTextResponse:
-    return PlainTextResponse("Access denied", status_code=403)
+# The one answer to every refusal. It says nothing about which check failed or
+# who asked, and it needs no template or stylesheet, so it cannot fail with the
+# rest of the portal. The link has a large tap area for the tablet.
+_DENIED_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not opened - Family Office</title>
+<style>
+body { margin: 0; font: 1.125rem/1.6 system-ui, sans-serif;
+  color: #0f172a; background: #fafaf9; }
+main { max-width: 40rem; margin: 0 auto; padding: 3rem 1.5rem; }
+h1 { font-size: 1.875rem; line-height: 1.25; }
+a { display: inline-block; padding: 0.75rem 0; color: #1e40af; }
+</style>
+</head>
+<body>
+<main>
+<h1>This page could not be opened</h1>
+<p>You may need to sign in again.</p>
+<p><a href="/">Go to the home page</a></p>
+</main>
+</body>
+</html>
+"""
 
 
-def _route_path(scope: Scope) -> str:
-    # The path the router matches, relative to the app's mount point. This
-    # mirrors Starlette's own rule (starlette._utils.get_route_path, which is
-    # private): strip ``root_path`` when it is a whole-segment prefix.
+def _denied() -> HTMLResponse:
+    return HTMLResponse(_DENIED_PAGE, status_code=403)
+
+
+def routed_path(scope: Scope) -> str:
+    """Return the path the router matches, relative to the app's mount point.
+
+    This mirrors Starlette's own rule (``starlette._utils.get_route_path``,
+    which is private): strip ``root_path`` when it is a whole-segment prefix.
+
+    Args:
+        scope (Scope): ASGI connection scope.
+
+    Returns:
+        str: The routed path.
+    """
     path: str = scope["path"]
     root_path: str = scope.get("root_path", "")
     if not root_path or not path.startswith(root_path):
@@ -539,7 +576,7 @@ class AuthentikAuthMiddleware:
         # ``root_path="/portal"``.
         # #VERIFY: tests/unit/test_middleware.py covers root_path requests for
         # Viewer, Admin and /health, and the "/adminX" boundary.
-        path = _route_path(scope)
+        path = routed_path(scope)
         if _is_public(path):
             await self.app(scope, receive, send)
             return
