@@ -32,6 +32,8 @@ from app.balances import from_cents
 from app.db import get_connection
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     import aiosqlite
 
 USD = "USD"
@@ -109,7 +111,9 @@ class BalanceTable:
         Matching ignores case and punctuation and needs the whole name as a
         run of words. When both "Brokerage" and "Brokerage Two" exist, a text
         that says "Brokerage Two" matches only the longer name; a text that
-        says "Brokerage" alone still matches the shorter one.
+        says "Brokerage" alone still matches the shorter one. Every account
+        with a matched name is returned, because two owners can each have a
+        "Checking" account and showing one would give the other's figure.
 
         Args:
             *texts (str): Question and answer text to look in.
@@ -117,22 +121,13 @@ class BalanceTable:
         Returns:
             tuple[AccountBalance, ...]: Matching accounts, in table order.
         """
-        haystacks: list[str] = [_words(text) for text in texts]
-        keyed = [(_words(a.name).strip(), a) for a in self.accounts]
-        matched: set[int] = set()
-        # Longest names first; a matched name is blanked out so a shorter
-        # name inside it does not match too.
-        for words, account in sorted(keyed, key=lambda pair: -len(pair[0])):
-            needle = f" {words} "
-            if not words or not any(needle in hay for hay in haystacks):
-                continue
-            matched.add(id(account))
-            haystacks = [hay.replace(needle, " | ") for hay in haystacks]
-        found = [a for a in self.accounts if id(a) in matched]
-        return tuple(found)
+        keys = [word_run(account.name).strip() for account in self.accounts]
+        found = names_in(keys, *texts)
+        pairs = zip(self.accounts, keys, strict=True)
+        return tuple(account for account, key in pairs if key in found)
 
 
-def _words(text: str) -> str:
+def word_run(text: str) -> str:
     """Return the text as lowercase words joined by single spaces, padded.
 
     Args:
@@ -143,6 +138,31 @@ def _words(text: str) -> str:
     """
     found: list[str] = _WORD.findall(text.lower())
     return f" {' '.join(found)} "
+
+
+def names_in(names: Iterable[str], *texts: str) -> set[str]:
+    """Return the names that appear in any text as a whole run of words.
+
+    Longer names are tried first and blanked out once found, so a shorter
+    name inside a longer one does not count on the strength of it.
+
+    Args:
+        names (Iterable[str]): Names already in ``word_run`` form, unpadded.
+        *texts (str): Text to look in.
+
+    Returns:
+        set[str]: The names found.
+    """
+    haystacks = [word_run(text) for text in texts]
+    found: set[str] = set()
+    # dict.fromkeys keeps table order for names of equal length.
+    for name in sorted(dict.fromkeys(names), key=len, reverse=True):
+        needle = f" {name} "
+        if not name or not any(needle in hay for hay in haystacks):
+            continue
+        found.add(name)
+        haystacks = [hay.replace(needle, " | ") for hay in haystacks]
+    return found
 
 
 def _account(row: aiosqlite.Row) -> AccountBalance:

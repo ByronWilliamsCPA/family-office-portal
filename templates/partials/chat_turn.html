@@ -24,7 +24,7 @@
       <li>{{ outcome.total.label }}: {{ outcome.total.amount | amount }}, as of {{ outcome.total.as_of | friendly_date }}</li>
       {% endif %}
       {% for account in outcome.balances %}
-      <li>{{ account.name }}: {{ account.amount | amount(account.currency) }}, as of {{ account.as_of | friendly_date }}</li>
+      <li>{{ account.name }}{% if account.entity %} ({{ account.entity }}){% endif %}: {{ account.amount | amount(account.currency) }}, as of {{ account.as_of | friendly_date }}</li>
       {% endfor %}
     </ul>
     <p class="mt-2 text-base text-slate-500">These figures come from the portal, not from the answer above. They may have changed since.</p>

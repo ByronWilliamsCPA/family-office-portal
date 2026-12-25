@@ -447,7 +447,10 @@ async def test_seeded_document_cannot_change_the_rendered_balance(
     model.answer = "The Harbor Brokerage balance is $9,999,999.00."
     text = await _ask(client, "What is the balance of Harbor Brokerage?")
     assert "Balances from the portal's records" in text
-    assert "Harbor Brokerage: $1,234,567.89, as of September 30, 2026" in text
+    assert (
+        "Harbor Brokerage (Maple Holdings LLC): $1,234,567.89, as of "
+        "September 30, 2026" in text
+    )
     assert "All US dollar accounts: $1,237,067.89, as of September 30, 2026" in text
     system = model.bodies()[0]["messages"][0]["content"]
     assert system.count("## BALANCE TABLE") == 1
@@ -957,15 +960,40 @@ async def test_balances_are_scoped_to_the_question(
     assert "Balances from the portal's records" not in unrelated
     assert "Harbor Brokerage" not in unrelated
     assert "Main Checking: $2,500.00" in named
-    assert "Harbor Brokerage:" not in named
+    assert "Harbor Brokerage" not in named
     assert "All US dollar accounts:" not in named
     assert "All US dollar accounts: $1,237,067.89" in totals
-    assert "Harbor Brokerage:" not in totals
+    assert "Harbor Brokerage" not in totals
     for body in model.bodies():
         system = body["messages"][0]["content"]
         assert "Harbor Brokerage" in system
         assert "Main Checking" in system
         assert "acct-" not in system
+
+
+@pytest.mark.usefixtures("chat_env", "searcher")
+async def test_two_accounts_with_one_name_are_both_shown_with_their_owner(
+    client: AsyncClient, model: FakeModel, tmp_db_path: Path
+) -> None:
+    """The box must not show one owner's figure for another's account."""
+    del model
+    seed_balances(tmp_db_path)
+    with closing(sqlite3.connect(tmp_db_path)) as conn:
+        conn.execute(
+            "INSERT INTO entities (id, name, fetched_at) VALUES "
+            "('ent-2', 'Oak Family Trust', '2026-10-01T00:00:00+00:00')"
+        )
+        conn.executemany(
+            "INSERT INTO account_balances (account_id, account_name, entity_id, "
+            "category, source, value_cents, as_of, fetched_at, currency) VALUES "
+            "(?, 'Checking', ?, 'Cash', 'manual', ?, '2026-10-01', "
+            "'2026-10-01T00:00:00+00:00', 'USD')",
+            [("acct-3", "ent-1", 100000), ("acct-4", "ent-2", 25000000)],
+        )
+        conn.commit()
+    text = await _ask(client, "How much is in the Oak Family Trust Checking account?")
+    assert "Checking (Maple Holdings LLC): $1,000.00" in text
+    assert "Checking (Oak Family Trust): $250,000.00" in text
 
 
 # --------------------------------------------------------------------------- #

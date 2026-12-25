@@ -110,11 +110,11 @@ async def test_non_usd_only_has_no_totals(
     assert not table.is_empty()
 
 
-def _account(name: str) -> AccountBalance:
+def _account(name: str, *, entity: str | None = None) -> AccountBalance:
     return AccountBalance(
         name=name,
         category="Cash",
-        entity=None,
+        entity=entity,
         amount=Decimal(1),
         currency="USD",
         as_of="2026-10-01",
@@ -132,3 +132,17 @@ def test_accounts_named_in_matches_whole_names() -> None:
     found = table.accounts_named_in("x", "The Brokerage, as of today.")
     assert [a.name for a in found] == ["Brokerage"]
     assert table.accounts_named_in("Mainly nothing") == ()
+
+
+def test_accounts_that_share_a_name_are_all_returned() -> None:
+    """A name two owners use lists both, or the figure shown could be wrong."""
+    table = BalanceTable(
+        accounts=(
+            _account("Checking", entity="Maple Holdings LLC"),
+            _account("checking", entity="Oak Family Trust"),
+            _account("Savings"),
+        ),
+        totals=(),
+    )
+    found = table.accounts_named_in("How much is in Checking?")
+    assert [a.entity for a in found] == ["Maple Holdings LLC", "Oak Family Trust"]
