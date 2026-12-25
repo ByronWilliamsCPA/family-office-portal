@@ -23,8 +23,8 @@
 
 ### Scheduler jobs
 
-Names and intervals come from `app/scheduler.py`. Every job also runs once when the
-app starts.
+Names and intervals come from `app/scheduler.py`. Every job except the stale-data
+check also runs once when the app starts.
 
 | Job | Runs | Fills |
 | --- | --- | --- |
@@ -32,14 +32,16 @@ app starts.
 | `refresh_holdings` | every 2 hours | `holdings` and `performance` |
 | `refresh_positions` | every 2 hours | `positions` |
 | `refresh_documents` | every 12 hours | `documents` |
-| `snapshot_balances_daily` | daily at 12:00 in `DISPLAY_TIMEZONE` | `balances_daily` (copies today's stored balances) |
+| `snapshot_balances_daily` | daily at 12:00 in `DISPLAY_TIMEZONE` | `balances_daily` (copies today's stored balances), and removes `refresh_log` rows older than 180 days, keeping each service's newest success and error |
+| `check_stale_data` | every hour, first 10 minutes after start | logs `data_stale` for data that stopped updating |
 
 A job never runs twice at once; a run that is still going makes the next one skip.
-The daily snapshot may start up to one hour late and still run. A backend with no URL
-set is "not connected": its job logs one line and makes no outbound call.
+Every job may start up to one hour late and still run. A refresh that cannot reach its
+backend, times out or gets a 5xx is tried again after 5 and then 15 minutes. A backend
+with no URL set is "not connected": its job logs one line and makes no outbound call.
 
-Because every job runs at start-up, each restart makes one call to every connected
-backend. A restart loop therefore calls the backends repeatedly.
+Because every refresh runs at start-up, each restart calls every connected backend. A
+restart loop therefore calls the backends repeatedly.
 
 ### Why the two commands stay out of the web process
 
@@ -126,6 +128,7 @@ All of it lives in the one SQLite file at `SQLITE_PATH`.
 | `account_balances` | Current balances | Refilled by the collector's next delivery, not by any backend pull; balance pages are empty or stale until then |
 | `entities`, `holdings`, `performance`, `positions`, `documents` | Cache | Refilled by the refresh jobs from the backends |
 | `refresh_log` | Diagnostic log of refresh outcomes | Lost history only; nothing depends on it |
+| `dataset_refresh`, `stale_warnings` | When each dataset was last refreshed and last warned about | Refilled by the refresh jobs and the stale-data check |
 
 The Qdrant collections are not in this file. They are rebuilt by running the two
 commands again from the chunk files and the knowledge-base file.
@@ -212,8 +215,13 @@ sqlite3 "<backup-file>" "PRAGMA user_version;"
 
 Expect `ok` from the first, a row count and date range that match what you expect
 (each backup holds every day the one before it held), and a `user_version` equal to
-the highest migration number in `app/db.py`. Test a
-restore on a scratch copy now and then, so the first time you restore is not an
+the schema number of the image that wrote it, which this prints:
+
+```bash
+docker exec <portal-container> python -c "from app.db import MIGRATIONS; print(MIGRATIONS[-1][0])"
+```
+
+Test a restore on a scratch copy now and then, so the first time you restore is not an
 emergency.
 
 ### Restore
@@ -231,20 +239,71 @@ emergency.
 6. Check `/health`, open Finances, and compare the trend against the backup's
    `balances_daily` date range.
 
-To go back to an older image after a schema upgrade, restore the
-`<database-file>.before-upgrade-from-v<number>` copy in the same way: an older
-image does not understand a newer schema. Balances delivered since the upgrade
-are not in that copy.
-
 ## Releasing
 
-1. Set the version in `pyproject.toml` and `app/__init__.py`, date that section of
-   `CHANGELOG.md`, and merge.
-2. Tag that commit on `main` as `vX.Y.Z` and push the tag. The Build Image
-   workflow checks the tag against `pyproject.toml`, then publishes and signs the
-   image tagged `X.Y.Z`. It does not move `latest`, the date tag or the `sha-`
-   tags that the main build published.
-3. Pin that version in the infrastructure repository.
+The Build Image workflow publishes every image, after a smoke test, and signs it.
+
+- A push to `main` publishes `sha-<7 characters of the commit>`, `latest` and the
+  date (`YYYYMMDD`). A push that changes only documentation or Markdown builds
+  nothing. `latest` and the date tag move, so do not pin them.
+- A release tag publishes `X.Y.Z` only:
+
+  1. Set the version in `pyproject.toml` and `app/__init__.py`, date that section of
+     `CHANGELOG.md`, and merge.
+  2. Tag that commit on `main` as `vX.Y.Z` and push the tag. The workflow refuses a
+     tag that does not match `pyproject.toml`. It does not move `latest`, the date
+     tag or the `sha-` tags that the main build published.
+
+The tag to pin is printed in the workflow run's summary.
+
+## Upgrade and roll back
+
+The deployment chooses the image: the infrastructure repository's portal stack pins
+it with `VERSION=<tag>`. Changing that value and redeploying are steps in that
+repository. Everything else here is about this image and its database.
+
+### Upgrade
+
+1. Write down the tag that runs now. It is the one to go back to.
+2. Take a backup and check that it exits 0 (see "Take a backup").
+3. In the infrastructure repository, pin the new tag and redeploy the portal. Give
+   the sidecar that runs the indexer and tax-law commands the same tag.
+4. Start-up upgrades the database by itself. If the new image has a higher schema
+   number than the database, it first writes
+   `<database-file>.before-upgrade-from-v<old number>` beside the database, then
+   applies the migrations. If that copy cannot be made (for example, the disk is
+   full), the log ends with `Application startup failed`, the container stops and
+   the database is unchanged.
+5. Check `/health`, then sign in on the tablet and open the five sections. After a
+   few minutes read `/admin/refresh-status` and the container log.
+
+The schema number of the database (the image's own number is printed by the command
+under "Verify a backup"):
+
+```bash
+docker exec <portal-container> python -c "import os, sqlite3; print(sqlite3.connect(os.environ['SQLITE_PATH']).execute('PRAGMA user_version').fetchone()[0])"
+```
+
+The `before-upgrade` copy holds balances, like a backup. Delete it once the new
+version has proved itself.
+
+### Roll back
+
+1. **First try the older image on the database as it is.** In the infrastructure
+   repository, pin the previous tag and redeploy, then make the checks in step 5
+   above. Nothing is lost this way. An older image does not check the schema number
+   and applies no migration it does not know; every migration so far only adds
+   columns or tables. Checked by running the code (not the images) on 2026-12-25:
+   the code before schema 4 served every page, stored a balance delivery and wrote
+   the daily history on a schema 4 database, and the newer code ran on it again
+   afterwards. A later migration may not be as forgiving; its release notes must
+   say so.
+2. **Restore the `before-upgrade` copy only if the older image fails on the
+   database, or the newer version damaged the data.** Follow "Restore", using the
+   `before-upgrade` copy and starting the older image. Everything delivered since
+   the upgrade is lost with it. The collector's next delivery brings back current
+   balances, but the daily history of the days in between cannot be fetched again.
+   The next backup then reports `backup_history_lost`; see "Take a backup".
 
 ## Scheduling the indexer and tax-law commands
 
@@ -660,3 +719,7 @@ These can be confirmed only on the real deployment:
 - That the reverse proxy closes its connection when the browser leaves: ask a
   question, open another section before the answer, and look for `chat_abandoned`
   in the log.
+- That the reverse proxy's access log drops query strings, which hold search words.
+- That the backup command runs every day and a copy leaves the host.
+- That `data_stale` warnings reach a person.
+- That an upgrade and a roll back work with the real images and the real volume.
