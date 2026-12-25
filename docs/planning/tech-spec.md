@@ -213,7 +213,7 @@ CREATE TABLE refresh_log (
 | GET | `/` | Home dashboard | Viewer, Admin |
 | GET | `/documents` | Document folder view, by category or by entity (`?view=`) | Viewer, Admin |
 | GET | `/documents/folders` | Folder view switch and folders (HTMX partial) | Viewer, Admin |
-| GET | `/documents/search` | Search by name (HTMX partial) | Viewer, Admin |
+| GET | `/documents/search` | Search by name (HTMX partial); takes `view` (`category` or `entity`) and answers `HX-Replace-Url` so the search survives Back | Viewer, Admin |
 | GET | `/documents/{id}/preview` | Inline PDF proxy | Viewer, Admin |
 | GET | `/documents/{id}/download` | File download proxy | Viewer, Admin |
 | GET | `/finances` | Net worth and asset allocation | Viewer, Admin |
@@ -318,6 +318,8 @@ Rules for every pair:
 - A URL set with its key unset, empty or whitespace: the application exits 1 and
   the error names the key variable.
 - A key set with no URL: allowed; startup logs one info line.
+- A URL that is not http or https with a usable host and port: the application
+  exits 1 and the error names the variable, never the value.
 - No URL: the backend is "not connected". Its scheduled refresh jobs log one
   line and make no outbound call, and pages that show its data say "Not connected
   yet" instead of an error.
