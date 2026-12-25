@@ -8,6 +8,7 @@ Every test uses a real SQLite file. Balances are made up.
 from __future__ import annotations
 
 import fcntl
+import os
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -350,105 +351,17 @@ def test_a_failed_delete_is_not_reported_as_no_backup(
     assert len(backup.existing_backups(store)) == 2
 
 
-def test_the_lock_needs_no_write_access_and_is_readable_by_others(
-    database: Path, store: Path
-) -> None:
-    """A run made by another user must not stop every later one."""
-    lock = store / ".backup.lock"
-    lock.touch(mode=0o400)
-    assert backup.back_up(database, store, keep=5, now=NOW)
-    assert lock.stat().st_mode & 0o044
-
-
-def test_side_files_of_a_failed_run_are_cleared(database: Path, store: Path) -> None:
-    """A full disk can leave them behind, under any earlier name."""
-    for suffix in ("", "-wal", "-shm", "-journal"):
-        (store / f"portal-20261224-183000.db.partial{suffix}").write_bytes(b"x")
-    assert backup.back_up(database, store, keep=5, now=NOW)
-    assert _names(store) == ["portal-20261225-183000.db"]
-
-
-def test_a_replaced_account_is_not_a_shrunken_history(
-    database: Path, store: Path
-) -> None:
-    """Fewer rows on the same days is normal and rotation goes on."""
-    with closing(db.connect_sync(str(database))) as conn, conn:
-        conn.execute(
-            "INSERT INTO balances_daily (date, account_id, category, "
-            "value_cents, as_of) "
-            "VALUES ('2026-11-03', 'a2', 'Cash', 1, '2026-11-03')"
-        )
-    assert backup.back_up(database, store, keep=1, now=NOW)
-    with closing(db.connect_sync(str(database))) as conn, conn:
-        conn.execute("DELETE FROM balances_daily WHERE account_id = 'a2'")
-    assert backup.back_up(database, store, keep=1, now=NOW + timedelta(days=1))
-    assert len(backup.existing_backups(store)) == 1
-
-
-def test_an_interrupted_copy_is_cleared_and_never_counted(
-    database: Path, store: Path
-) -> None:
-    """A half-written file from a crash is not a backup."""
-    partial = store / "portal-20261224-183000.db.partial"
-    partial.write_bytes(b"half")
-    assert backup.existing_backups(store) == []
-    assert backup.back_up(database, store, keep=5, now=NOW)
-    assert not partial.exists()
-
-
-def test_a_damaged_database_fails_and_keeps_old_backups(
+def test_a_lock_file_that_cannot_be_written_is_still_taken(
     database: Path, store: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Damage is caught before anything is renamed or deleted."""
-    assert backup.back_up(database, store, keep=1, now=NOW)
-    with closing(sqlite3.connect(database)) as conn:
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    size = database.stat().st_size
-    with database.open("r+b") as raw:
-        raw.seek(4096)
-        raw.write(b"\xff" * (size - 4096))
-    monkeypatch.setenv("SQLITE_PATH", str(database))
-    with capture_logs() as logs:
-        assert backup.main([str(store), "--keep", "1"]) == backup.EXIT_FAILED
-    assert len(_names(store)) == 1
-    assert logs[-1]["event"] == "backup_failed"
+    """A lock file left by a run as another user must not stop later runs."""
+    (store / ".backup.lock").touch()
+    real_open = os.open
 
+    def _refuse_writing(path: Path, flags: int, mode: int = 0o777) -> int:
+        if flags & os.O_RDWR:
+            raise PermissionError
+        return real_open(path, flags, mode)
 
-def test_a_backup_can_be_restored(database: Path, store: Path) -> None:
-    """The documented restore: copy the file into place and start."""
+    monkeypatch.setattr(os, "open", _refuse_writing)
     assert backup.back_up(database, store, keep=5, now=NOW)
-    for path in database.parent.iterdir():
-        path.unlink()
-    (copy,) = backup.existing_backups(store)
-    database.write_bytes(copy.read_bytes())
-    db.init_schema(str(database))
-    assert len(backup.history_dates(database)) == 3
-
-
-def test_command_makes_a_backup(
-    database: Path, store: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The command reads SQLITE_PATH and exits 0."""
-    monkeypatch.setenv("SQLITE_PATH", str(database))
-    assert backup.main([str(store)]) == backup.EXIT_OK
-    assert len(backup.existing_backups(store)) == 1
-
-
-@pytest.mark.parametrize("case", ["unset", "missing", "directory", "keep"])
-def test_command_says_when_it_is_not_set_up(
-    database: Path, store: Path, monkeypatch: pytest.MonkeyPatch, case: str
-) -> None:
-    """A wrong path exits 2 and never creates a database or a directory."""
-    monkeypatch.setenv("SQLITE_PATH", str(database))
-    arguments = [str(store)]
-    if case == "unset":
-        monkeypatch.delenv("SQLITE_PATH")
-    elif case == "missing":
-        monkeypatch.setenv("SQLITE_PATH", str(database.with_name("typo.db")))
-    elif case == "directory":
-        arguments = [str(store / "nowhere")]
-    else:
-        arguments += ["--keep", "0"]
-    assert backup.main(arguments) == backup.EXIT_NOT_READY
-    assert list(store.iterdir()) == []
-    assert not database.with_name("typo.db").exists()

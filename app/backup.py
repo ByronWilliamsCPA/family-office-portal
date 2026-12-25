@@ -282,8 +282,6 @@ def _only_run(directory: Path) -> Generator[None, None, None]:
     except PermissionError:
         handle = os.open(path, os.O_RDONLY)
     try:
-        with contextlib.suppress(OSError):  # only its owner may change it
-            os.fchmod(handle, 0o644)
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
