@@ -46,6 +46,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 import anyio
+import anyio.lowlevel
 import anyio.to_thread
 import structlog
 from pydantic import ValidationError
@@ -494,7 +495,13 @@ async def _answer(
     problem = check_question(text)
     if problem is not None:
         return ChatOutcome(question=text, error=problem)
-    gathered = await _gather(question, deps, text, timings)
+    # A caller that cancels (the person left the page) is obeyed from the model
+    # call on. The steps before it are short, and cutting one off could leave
+    # a database connection half closed. The first value is never returned:
+    # this scope is not cancelled itself.
+    gathered: _Inputs | ChatOutcome = ChatOutcome(question=text, error=MSG_UNEXPECTED)
+    with anyio.CancelScope(shield=True):
+        gathered = await _gather(question, deps, text, timings)
     if isinstance(gathered, ChatOutcome):
         return gathered
     prompt = assemble_system_prompt(
@@ -502,6 +509,8 @@ async def _answer(
     )
     mark = time.perf_counter()
     try:
+        # Nothing is sent to the model for a question already abandoned.
+        await anyio.lowlevel.checkpoint_if_cancelled()
         answer = await deps.client.ask(
             system_prompt=prompt, question=text, image=gathered.image
         )

@@ -21,6 +21,15 @@ long, a bad picture, a body over the cap, chat or document search not
 connected) is refunded and does not count against the quota. The in-flight
 slot is released in a ``finally`` block on every outcome.
 
+While a question is being answered the route also watches for the browser
+going away, which tapping another section does. Leaving cancels the model
+call, so the person's slot and the model slot come free at once; the question
+still counts, because it did work.
+
+#ASSUME: external: the reverse proxy closes its connection to the portal when
+the browser goes away. #VERIFY in the deployment: ask a question, open another
+section before the answer, and look for ``chat_abandoned`` in the log.
+
 #CRITICAL: security: only ``question`` and one ``image`` are read from the
 form; every other field (for example ``chat_template_kwargs``) is ignored,
 and ``include_confidential`` comes from the signed-in role. #VERIFY:
@@ -50,16 +59,17 @@ body limit is not lower than this one, or users get a proxy error page.
 
 from __future__ import annotations
 
+import time
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
+import anyio
 import structlog
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import HTMLResponse
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.responses import (
-    Response,  # noqa: TC002  # FastAPI reads return annotations at runtime
-)
+from starlette.responses import Response
 
 from app.chat.client import ChatClient
 from app.chat.images import MAX_UPLOAD_BYTES
@@ -80,6 +90,8 @@ from app.routes._context import home_context, include_confidential, is_admin
 from app.templating import render, templates
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from starlette.datastructures import FormData
 
     from app.chat.settings import ChatConnection
@@ -170,7 +182,49 @@ async def _image_bytes(form: FormData) -> bytes | str | None:
     return data
 
 
-async def _outcome(request: Request, form: FormData, ticket: Ticket) -> ChatOutcome:
+async def _while_connected(
+    request: Request, answer: Callable[[], Awaitable[ChatOutcome]]
+) -> ChatOutcome | None:
+    """Run one answer, giving it up if the browser goes away first.
+
+    Call this only once the form has been read: the watch takes whatever the
+    connection sends next.
+
+    Args:
+        request (Request): Current request.
+        answer (Callable[[], Awaitable[ChatOutcome]]): Produces the answer.
+
+    Returns:
+        ChatOutcome | None: The answer, or None when nobody is left to read it.
+
+    Raises:
+        Exception: Whatever ``answer`` raised.
+    """
+    outcome: ChatOutcome | None = None
+    failure: Exception | None = None
+    async with anyio.create_task_group() as tasks:
+
+        async def watch() -> None:
+            while (await request.receive())["type"] != "http.disconnect":
+                pass
+            tasks.cancel_scope.cancel()
+
+        tasks.start_soon(watch)
+        try:
+            outcome = await answer()
+        except Exception as exc:  # noqa: BLE001  # raised again below
+            failure = exc
+        tasks.cancel_scope.cancel()
+    if failure is not None:
+        # Raised outside the group, so callers see the error itself and not a
+        # group holding it.
+        raise failure
+    return outcome
+
+
+async def _outcome(
+    request: Request, form: FormData, ticket: Ticket
+) -> ChatOutcome | None:
     raw_question = form.get("question")
     question = raw_question.strip() if isinstance(raw_question, str) else ""
     connection = chat_connection()
@@ -185,19 +239,27 @@ async def _outcome(request: Request, form: FormData, ticket: Ticket) -> ChatOutc
     if problem is not None:
         ticket.refund()
         return ChatOutcome(question=question, error=problem)
-    outcome = await answer_question(
-        ChatQuestion(
-            text=question,
-            image_bytes=image,
-            include_confidential=include_confidential(request),
-        ),
-        ChatDeps(
-            instructions_path=load_chat_settings().instructions_file(),
-            client=build_chat_client(connection),
-            searcher_factory=build_search_service,
+    started = time.monotonic()
+    outcome = await _while_connected(
+        request,
+        partial(
+            answer_question,
+            ChatQuestion(
+                text=question,
+                image_bytes=image,
+                include_confidential=include_confidential(request),
+            ),
+            ChatDeps(
+                instructions_path=load_chat_settings().instructions_file(),
+                client=build_chat_client(connection),
+                searcher_factory=build_search_service,
+            ),
         ),
     )
-    if outcome.unstarted:
+    if outcome is None:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        logger.info("chat_abandoned", elapsed_ms=elapsed_ms)
+    elif outcome.unstarted:
         ticket.refund()
     return outcome
 
@@ -283,7 +345,7 @@ async def _limited(request: Request, refusal: Refusal) -> Response:
     )
 
 
-async def _read_and_answer(request: Request, ticket: Ticket) -> ChatOutcome:
+async def _read_and_answer(request: Request, ticket: Ticket) -> ChatOutcome | None:
     """Read the form and answer, refunding the quota when no work was done.
 
     Args:
@@ -291,7 +353,8 @@ async def _read_and_answer(request: Request, ticket: Ticket) -> ChatOutcome:
         ticket (Ticket): The caller's limiter ticket.
 
     Returns:
-        ChatOutcome: The answer, or a plain error.
+        ChatOutcome | None: The answer or a plain error; None when the browser
+        went away before there was one.
 
     Raises:
         HTTPException: 413 when the body outgrows the cap.
@@ -354,4 +417,6 @@ async def ask(request: Request) -> Response:
         return await _limited(request, ticket)
     with ticket:
         outcome = await _read_and_answer(request, ticket)
+        if outcome is None:
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
         return await _respond(request, outcome)
