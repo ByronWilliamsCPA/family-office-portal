@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
 from datetime import datetime, timedelta, timezone, tzinfo
 from decimal import Decimal, InvalidOperation
 from enum import Enum
@@ -54,7 +55,7 @@ from app.db import connect_sync
 from app.entity_status import clean_date, parse_compliance
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from apscheduler.events import (  # pyright: ignore[reportMissingTypeStubs]  # APScheduler 3 ships no stubs
         JobExecutionEvent,
@@ -111,6 +112,21 @@ _HTTP_SERVER_ERRORS = 500
 # Longest digit run that can be at or below the cap; anything longer is
 # clamped to the cap without calling ``int``.
 _MAX_WAIT_DIGITS = len(str(RATE_LIMIT_MAX_WAIT_SECONDS))
+
+# The HTTP client's timeout applies to each read, so a response sent a byte at
+# a time would never time out and would hold its refresh job open. Each body
+# must also finish within this many timeouts, and stay under a size that no
+# page of rows comes near.
+# #ASSUME: external resources: a whole page or summary arrives well within six
+# timeouts (60 seconds by default) and is far under 32 MiB.
+# #VERIFY: check ``refresh_log`` for ``ReadTimeout`` and "too large" after the
+# first real refreshes.
+# #EDGE: external resources: the limit starts when the headers have arrived.
+# Headers sent a byte at a time are bounded only by the client's header size
+# limit, which takes hours to reach.
+RESPONSE_DEADLINE_TIMEOUTS = 6
+_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+_monotonic = time.monotonic
 
 # Set by the app lifespan just before the scheduler is shut down, so a
 # scheduled run's retry that is sleeping on a 429 ends at once. A manual
@@ -319,6 +335,63 @@ def retry_after_seconds(header: str | None) -> float:
     return float(
         max(_RATE_LIMIT_MIN_WAIT_SECONDS, min(wait, RATE_LIMIT_MAX_WAIT_SECONDS))
     )
+
+
+class _BoundedBody(httpx.SyncByteStream):
+    """A response body that must arrive within a time limit and a size limit.
+
+    Args:
+        body (httpx.SyncByteStream): The body as the transport delivers it.
+        seconds (float): Time allowed to read all of it.
+    """
+
+    def __init__(self, body: httpx.SyncByteStream, seconds: float) -> None:
+        self._body = body
+        self._deadline = _monotonic() + seconds
+
+    def __iter__(self) -> Iterator[bytes]:
+        """Pass the body through until it is late or too large.
+
+        Yields:
+            bytes: Each chunk, unchanged.
+
+        Raises:
+            httpx.ReadTimeout: If the body is still arriving at the deadline.
+            ValueError: If the body grows past ``_MAX_RESPONSE_BYTES``.
+        """
+        size = 0
+        for chunk in self._body:
+            if _monotonic() > self._deadline:
+                msg = "Response body was not finished in time"
+                raise httpx.ReadTimeout(msg)
+            size += len(chunk)
+            if size > _MAX_RESPONSE_BYTES:
+                msg = "Response is too large; refusing it"
+                raise ValueError(msg)
+            yield chunk
+
+    def close(self) -> None:
+        """Close the underlying body."""
+        self._body.close()
+
+
+def _body_limit(seconds: float) -> Callable[[httpx.Response], None]:
+    """Build the response hook that limits how long each body may take.
+
+    Args:
+        seconds (float): Time allowed for one response body.
+
+    Returns:
+        Callable[[httpx.Response], None]: An ``httpx`` response event hook,
+        which runs before the body is read.
+    """
+
+    def _limit(response: httpx.Response) -> None:
+        response.stream = _BoundedBody(
+            cast("httpx.SyncByteStream", response.stream), seconds
+        )
+
+    return _limit
 
 
 class _RetryBudget:
@@ -591,9 +664,11 @@ def _refresh_once(
     budget = _RetryBudget()
     headers = {"Accept": "application/json", "X-API-Key": connection.api_key}
     try:
+        limit = settings.backend_timeout_seconds * RESPONSE_DEADLINE_TIMEOUTS
         with httpx.Client(
             timeout=settings.backend_timeout_seconds,
             headers=headers,
+            event_hooks={"response": [_body_limit(limit)]},
         ) as client:
             payload = fetch(client, connection.url.rstrip("/"), budget)
     except Exception as exc:  # noqa: BLE001  # every run must leave a record
