@@ -130,6 +130,9 @@ _MAX_WAIT_DIGITS = len(str(RATE_LIMIT_MAX_WAIT_SECONDS))
 # #EDGE: external resources: the limit starts when the headers have arrived.
 # Headers sent a byte at a time are bounded only by the client's header size
 # limit, which takes hours to reach.
+# #EDGE: external resources: the size is counted as received, so requests ask
+# for no compression; a backend that compresses anyway can expand past it.
+# #VERIFY: confirm that no backend, or proxy in front of one, does that.
 RESPONSE_DEADLINE_TIMEOUTS = 6
 _MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 _monotonic = time.monotonic
@@ -738,7 +741,12 @@ def _refresh_once(
     settings = load_settings()
     budget = _RetryBudget()
     started = _monotonic()
-    headers = {"Accept": "application/json", "X-API-Key": connection.api_key}
+    headers = {
+        "Accept": "application/json",
+        # The size limit counts bytes received, before any decompression.
+        "Accept-Encoding": "identity",
+        "X-API-Key": connection.api_key,
+    }
     try:
         limit = settings.backend_timeout_seconds * RESPONSE_DEADLINE_TIMEOUTS
         with httpx.Client(

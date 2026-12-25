@@ -126,6 +126,27 @@ def test_an_oversized_body_is_abandoned(
     assert "too large" in (message or "")
 
 
+def test_a_backend_is_asked_not_to_compress(
+    portal_env: dict[str, str], tmp_db_path: Path
+) -> None:
+    """The size limit counts bytes received, which compression would shrink."""
+    del portal_env, tmp_db_path
+    asked: list[str | None] = []
+    real_client = httpx.Client
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.headers.get("Accept-Encoding"))
+        return httpx.Response(200, json=[])
+
+    def client(**kwargs: Any) -> httpx.Client:  # noqa: ANN401
+        return real_client(transport=httpx.MockTransport(answer), **kwargs)
+
+    with patch("httpx.Client", side_effect=client):
+        scheduler.refresh_positions()
+
+    assert asked == ["identity"]
+
+
 def test_a_trickling_server_cannot_hold_the_job(
     portal_env: dict[str, str], tmp_db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
