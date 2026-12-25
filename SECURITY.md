@@ -87,9 +87,9 @@ infrastructure repository; what the portal relies on it for is marked
 ### Input, output and other services
 
 - **Cross-site requests.** The portal sets no cookie of its own, but the
-  browser sends the sign-in cookie with any request. The two forms that act
-  (asking a question and triggering a refresh) refuse a cross-site post. All
-  other routes people use only read.
+  browser sends the sign-in cookie with any request. The two routes a
+  signed-in person can act with (asking a question and triggering a refresh)
+  refuse a cross-site post. All other routes people use only read.
 - **Script injection.** Templates escape every value. The Content-Security-Policy
   allows only the portal's own script files, forbids framing and plugins, and
   limits where forms may post. Model output is shown as plain text.
@@ -109,13 +109,13 @@ infrastructure repository; what the portal relies on it for is marked
   from the portal's own tables, never from model text. Questions and answers
   are not stored (ADR-009).
 - **Overloading the model or search.** Each person has limits per minute and
-  per hour and one request at a time, and uploads are size limited to one
-  picture, which is re-encoded without its metadata.
+  per hour and one request at a time. A question may carry one picture, which
+  is size limited and re-encoded without its metadata.
 
 ### Privacy of logs and data
 
-- Logs never carry balances, names, document text, search or question text,
-  tokens or keys. Query strings are cut from the portal's request log, because
+- Logs never carry balances, account or personal names, document text, search
+  or question text, tokens or keys. Query strings are cut from the portal's request log, because
   searches are in the address.
 - The database and its backup copies hold balances, account and entity names
   and document titles, not document contents. The search index holds document

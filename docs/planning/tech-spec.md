@@ -504,8 +504,8 @@ requires Admin. The principal (username, email, name, role) is stored on
   to the portal and the sign-in origin). HSTS belongs to Traefik.
 - Pages are `Cache-Control: private, no-store`, so Back after sign-out shows nothing;
   static files are `no-cache`. HTMX keeps no page history.
-- The two forms that act (`POST /chat/ask`, `POST /admin/refresh/{service}`) refuse a
-  cross-site post.
+- The two routes a signed-in person can act with (`POST /chat/ask`,
+  `POST /admin/refresh/{service}`) refuse a cross-site post.
 - Query strings are cut from the portal's own request logs, because searches are in the
   address.
 - Errors are plain portal pages that show no internal detail; the JSON endpoints answer
