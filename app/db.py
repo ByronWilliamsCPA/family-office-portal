@@ -186,19 +186,61 @@ def schema_version(conn: sqlite3.Connection) -> int:
     return int(row[0]) if row else 0
 
 
+def copy_database(conn: sqlite3.Connection, target: Path) -> None:
+    """Write a consistent copy of an open database to a new file.
+
+    The copy is one self-contained file (no ``-wal`` or ``-shm`` beside it),
+    readable only by the user that made it, because it holds balances.
+
+    Args:
+        conn (sqlite3.Connection): Database to copy; it may be in use.
+        target (Path): File to create. An existing file is replaced.
+    """
+    target.unlink(missing_ok=True)
+    target.touch(mode=0o600)
+    copy = sqlite3.connect(target)
+    try:
+        conn.backup(copy)
+        # The copy inherits WAL mode, which would leave side files behind.
+        copy.execute("PRAGMA journal_mode=DELETE")
+    finally:
+        copy.close()
+
+
+def _copy_before_migrating(conn: sqlite3.Connection, path: str, version: int) -> None:
+    """Keep a copy of the database as it was before an upgrade.
+
+    #CRITICAL: data integrity: ``balances_daily`` cannot be fetched again, so
+    an upgrade that cannot make this copy stops the start and leaves the
+    database as it was. #VERIFY: tests/unit/test_db.py.
+
+    Args:
+        conn (sqlite3.Connection): Open connection to the database.
+        path (str): SQLite database file path.
+        version (int): Schema version the upgrade ends at.
+    """
+    copy_database(conn, Path(f"{path}.before-v{version}"))
+
+
 def init_schema(path: str) -> None:
     """Create the database, then apply any migrations it has not run yet.
 
-    Safe to call on every startup.
+    Safe to call on every startup. A database that already existed is copied
+    to ``<path>.before-v<number>`` before it is upgraded.
 
     Args:
         path (str): SQLite database file path.
     """
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    file = Path(path)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    existed = file.is_file() and file.stat().st_size > 0
     conn = connect_sync(path)
     try:
-        conn.executescript(_SCHEMA)
         current = schema_version(conn)
+        latest = MIGRATIONS[-1][0]
+        if existed and current < latest:
+            _copy_before_migrating(conn, path, latest)
+        conn.executescript(_SCHEMA)
         for version, script in MIGRATIONS:
             if version <= current:
                 continue
