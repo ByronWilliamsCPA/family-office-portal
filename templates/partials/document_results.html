@@ -12,6 +12,6 @@
   </ul>
   {% else %}
   <p class="text-slate-600">No documents match "{{ query }}".</p>
-  <p class="text-slate-600">Try one word, or look in the folders below.</p>
+  <p class="text-slate-600">Try one word, or look in the folders below.{% if connected.document_search %} You can also use Search inside documents.{% endif %}</p>
   {% endif %}
 {% endif %}

@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Byron Williams
 # SPDX-License-Identifier: MIT
-"""Documents section routes: folders, name search, preview, and download.
+"""Documents section routes: folders, searches, preview, and download.
 
 Folders come in two views of the same cached documents: by category and by
 entity. Preview and download stream the file from llc-manager on each
 request, a bounded exception to the cached-read rule of ADR-003 recorded in
-ADR-007. The folder and search views read the SQLite cache.
+ADR-007. ``/documents/inside`` searches what documents say through the search
+stack, another bounded exception (ADR-008). The folder and name search views
+read only the SQLite cache.
 """
 
 from __future__ import annotations
@@ -19,8 +21,10 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse
 from starlette.responses import Response, StreamingResponse
 
-from app import cache, document_files
+from app import cache, document_files, document_search
 from app.config import BackendConfigError, load_settings
+from app.retrieval.search import build_search_service
+from app.retrieval.settings import document_search_connected
 from app.routes._context import freshness, include_confidential
 from app.templating import render
 
@@ -45,6 +49,18 @@ LiveSearch = Annotated[
         description=(
             "Words to find in names, categories and owners; empty when the box "
             "was cleared."
+        ),
+    ),
+]
+
+
+InsideSearch = Annotated[
+    str,
+    Query(
+        max_length=200,
+        description=(
+            "Words or a question about what a document says; empty shows only "
+            "the search box."
         ),
     ),
 ]
@@ -324,6 +340,58 @@ async def documents_search(
         **(await _name_matches(query, admin=include_confidential(request))),
     )
     response.headers["HX-Replace-Url"] = _page_address(query, view)
+    return response
+
+
+@router.get(
+    "/inside",
+    summary="Search inside documents",
+    response_class=HTMLResponse,
+    status_code=status.HTTP_200_OK,
+    responses={429: {"description": "Too many searches, or one still running"}},
+)
+async def documents_inside(request: Request, q: InsideSearch = "") -> Response:
+    """Search what family documents say and list the closest ones.
+
+    A plain GET that works without JavaScript and runs only when the form is
+    sent, never while typing. Authentication: Viewer or Admin (ADR-005).
+    Viewers never see confidential documents. Each person has their own limit
+    on searches, apart from their questions.
+
+    Args:
+        request (Request): Current request.
+        q (InsideSearch): Words or a question; blank shows only the form.
+
+    Returns:
+        Response: The page with results, a calm sentence when search failed or
+        was too slow, or 429 with ``Retry-After`` when the limit refused it.
+    """
+    query = q.strip()
+    found = None
+    if (
+        query
+        and load_settings().is_connected("llc_manager")
+        and document_search_connected()
+    ):
+        principal = getattr(request.state, "principal", None)
+        found = await document_search.search_inside(
+            query,
+            include_confidential=include_confidential(request),
+            user=str(getattr(principal, "username", "") or "unknown"),
+            factory=build_search_service,
+        )
+    refused = found is not None and found.retry_after is not None
+    response = render(
+        request,
+        "pages/document_inside.html",
+        section="documents",
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS if refused else 200,
+        query=query,
+        found=found,
+        **(await freshness("documents")),
+    )
+    if found is not None and found.retry_after is not None:
+        response.headers["Retry-After"] = str(found.retry_after)
     return response
 
 

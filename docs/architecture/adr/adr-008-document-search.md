@@ -2,6 +2,8 @@
 
 > **Status**: Accepted
 > **Date**: 2026-10-05
+> **Amended**: 2026-12-25 (the Documents page searches inside documents; see
+> "Amendment 2026-12-25" below)
 > **Relates to**: [ADR-003](adr-003-backend-data-aggregation.md) (search is the
 > carve-out ADR-006 announced; see "Relation to earlier decisions"),
 > [ADR-006](adr-006-document-indexer.md)
@@ -131,3 +133,54 @@ finish well under 2 seconds on the deployed services. #VERIFY run a search
 from the portal container against the live services, including while a bulk
 indexing run is embedding, and read `elapsed_ms` from the `search_finished`
 log.
+
+## Amendment 2026-12-25: the Documents page searches inside documents
+
+> **Status**: Accepted
+> **Amends**: the original text above, which is left intact for the record.
+
+### What changed
+
+The release scope says a document can be found by what it says, but search had
+one caller, the question panel, so the only way was to ask a model, which may
+be switched off for that person or be down. `GET /documents/inside` is now a
+second request-time caller of `SearchService`, and the second page route that
+reaches the embedding service and Qdrant. "There is no HTTP route" above still
+holds for an API: this route returns a portal page, not search data.
+
+### Decision
+
+- A plain GET form on the Documents page, shown only when document search is
+  connected. It works without JavaScript and runs only when it is sent, never
+  while someone types, because embedding a query is CPU work on a shared
+  service. Enter in the box stays a name search.
+- Only `family-docs` is searched, with `include_confidential` from the signed-in
+  role. `tax-law` is not a family document.
+- The portal's cache has the last word, as in the question panel: a hit is
+  shown only when `cache.get_document` returns that document to this role, and
+  its name, date and owner come from the cache. This also applies to Admins, so
+  a deleted document that the index still holds is not listed. The index
+  supplies the page number and a short excerpt, escaped by the template.
+- One entry per document, from its best passage, at most eight passages
+  searched. There is no score threshold, so the page says these are the closest
+  documents and may not use the same words.
+- Each person has their own limit, ten searches a minute and a hundred an hour,
+  and one search at a time. It is a separate instance of the question limiter
+  (`app.chat.limits`), so searches and questions never use up each other's
+  quota. A refused search gets 429 with `Retry-After`.
+- A search that takes longer than 15 seconds is answered with a sentence. The
+  worker thread cannot be stopped, so it runs on until its own request
+  timeouts, and the person's one turn is held until then.
+- A failed search is one plain sentence on the page, not an error page. Logs
+  carry counts and timings only, never the query, a name or passage text. The
+  query is in the page address, like the name search, so the request log and
+  any proxy log must not keep query strings.
+
+### Consequences
+
+- Finding by content no longer depends on the model being up or enabled.
+- A stalled embedding service or Qdrant now affects one page button as well as
+  the question panel. Name search and the folders still read only SQLite.
+- The limits and the deadline are fixed values in `app/document_search.py`,
+  not settings. #VERIFY them against the live services during the test
+  session.

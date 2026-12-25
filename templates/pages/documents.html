@@ -20,10 +20,18 @@
 <form id="document-search-form" action="/documents" method="get" class="my-6" role="search">
   <label for="document-search" class="block mb-2">Find a document by name, folder or owner</label>
   <input id="document-search" name="q" type="search" maxlength="200" value="{{ query or '' }}"
-         class="w-full rounded-lg border border-stone-300 px-4 py-3"
+         class="w-full rounded-lg border border-slate-500 bg-white px-4 py-3"
          hx-get="/documents/search" hx-include="[name='view']"
          hx-trigger="input changed delay:300ms, search, htmx:afterSettle from:#folders delay:1ms"
          hx-target="#search-results" hx-push-url="false" hx-sync="this:replace" autocomplete="off">
+  {% if connected.document_search %}
+  {# The first button is the one Enter presses, so Enter stays a name search;
+     searching the text costs more and happens only on purpose. #}
+  <div class="mt-3 flex flex-wrap gap-3">
+    <button type="submit" class="px-5 py-2 rounded-lg border border-slate-800 bg-slate-800 text-white">Find by name</button>
+    <button type="submit" formaction="/documents/inside" class="px-5 py-2 rounded-lg border border-slate-500 bg-white">Search inside documents</button>
+  </div>
+  {% endif %}
 </form>
 <p id="documents-problem" class="mb-6 text-amber-800" role="alert" hidden>This list could not be updated. <a class="inline-block py-2 text-blue-800 underline" href="/documents">Open the Documents page again</a>. You may be asked to sign in.</p>
 <div id="search-results" class="mb-8" aria-live="polite">{% include "partials/document_results.html" %}</div>

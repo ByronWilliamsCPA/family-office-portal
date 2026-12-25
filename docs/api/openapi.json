@@ -807,6 +807,56 @@
         ]
       }
     },
+    "/documents/inside": {
+      "get": {
+        "description": "Search what family documents say and list the closest ones.\n\nA plain GET that works without JavaScript and runs only when the form is\nsent, never while typing. Authentication: Viewer or Admin (ADR-005).\nViewers never see confidential documents. Each person has their own limit\non searches, apart from their questions.\n\nArgs:\n    request (Request): Current request.\n    q (InsideSearch): Words or a question; blank shows only the form.\n\nReturns:\n    Response: The page with results, a calm sentence when search failed or\n    was too slow, or 429 with ``Retry-After`` when the limit refused it.",
+        "operationId": "documents_inside_documents_inside_get",
+        "parameters": [
+          {
+            "description": "Words or a question about what a document says; empty shows only the search box.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Words or a question about what a document says; empty shows only the search box.",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many searches, or one still running"
+          }
+        },
+        "summary": "Search inside documents",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/documents/search": {
       "get": {
         "description": "Return the search results fragment used by the Documents page.\n\nAn empty search returns an empty fragment, so clearing the box clears the\nold results instead of leaving them on the page.\n\nWhen the document service is not connected the fragment says so, as the\nfull page does, instead of listing links that could only answer 503.\n\nThe browser keeps no copy of the page, so Back rebuilds it from the\naddress. ``HX-Replace-Url`` makes the address match what is on screen\nwithout adding a step to the history.\n\nArgs:\n    request (Request): Current request.\n    q (LiveSearch): Words to find in names, categories and owners; may be\n        empty.\n    view (ViewChoice): Folder view shown under the results.\n\nReturns:\n    Response: HTML fragment listing matching documents.",

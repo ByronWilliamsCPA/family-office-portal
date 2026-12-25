@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "partials/freshness.html" import freshness %}
+{% from "partials/not_connected.html" import not_connected %}
+{% block title %}Search inside documents - Family Office{% endblock %}
+{# A plain page with a plain form: it works without JavaScript, and nothing is
+   searched until the button or Enter is pressed. #}
+{% block content %}
+<p class="mb-2"><a class="inline-block py-2 text-blue-800 underline" href="/documents">Back to all documents</a></p>
+<h1 class="text-3xl font-semibold mb-2">Search inside documents</h1>
+{% if not connected.llc_manager or not connected.document_search or (found and not found.connected) %}
+{{ not_connected("Searching inside documents") }}
+{% else %}
+{{ freshness(updated, stale) }}
+<form action="/documents/inside" method="get" class="my-6" role="search">
+  <label for="inside-search" class="block mb-2">Words or a question about what a document says</label>
+  <input id="inside-search" name="q" type="search" maxlength="200" required value="{{ query }}"
+         class="w-full rounded-lg border border-slate-500 bg-white px-4 py-3" autocomplete="off">
+  <button type="submit" class="mt-3 px-5 py-2 rounded-lg border border-slate-800 bg-slate-800 text-white">Search inside documents</button>
+</form>
+<div id="inside-results">
+{% if found and found.problem %}
+  <p class="text-amber-800" role="alert">{{ found.problem }}</p>
+{% elif found and found.passages %}
+  <p class="mb-3 text-slate-600">These documents come closest to what you typed. They may not use the same words.</p>
+  <ul class="divide-y divide-stone-200 bg-white rounded-xl border border-stone-200">
+    {% for hit in found.passages %}
+    <li class="px-5 py-3">
+      <a class="inline-block max-w-full break-words py-2 text-blue-800 underline" href="{{ hit.document_id | document_url('preview', hit.page) }}">{{ hit.name }}</a>
+      <p class="flex flex-wrap gap-x-4 text-base text-slate-600">
+        {% if hit.page %}<span>Page {{ hit.page }}</span>{% endif %}
+        {% if hit.document_date %}<span class="whitespace-nowrap">{{ hit.document_date | friendly_date }}</span>{% endif %}
+        {% if hit.owner %}<span class="min-w-0 break-words">{{ hit.owner }}</span>{% endif %}
+      </p>
+      <p class="mt-1 break-words">{{ hit.excerpt }}</p>
+    </li>
+    {% endfor %}
+  </ul>
+{% elif found %}
+  <p class="text-slate-600">No documents were found. Try other words, or look in the folders.</p>
+{% endif %}
+</div>
+{% endif %}
+{% endblock %}
