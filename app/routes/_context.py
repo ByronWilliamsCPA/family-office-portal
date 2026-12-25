@@ -347,6 +347,18 @@ def _urgency(view: dict[str, Any]) -> tuple[int, str]:
     return (2, next_date)
 
 
+def _is_waiting(view: dict[str, Any]) -> bool:
+    """Return True when an entity view has a date or a status asking for action.
+
+    A closed entity that owes nothing reads as inactive, and its old date is
+    not something coming up.
+    """
+    state = _state(view)
+    if state is State.INACTIVE:
+        return False
+    return bool(view["next_date"]) or state in _NEEDS_ATTENTION
+
+
 # #ASSUME: external resource: llc-manager reports "current" only when nothing
 # is due within its 60 day window, so "current" on every open entity is the one
 # ground for telling the family that nothing is due.
@@ -357,24 +369,26 @@ def coming_up(
 ) -> tuple[list[dict[str, Any]], bool]:
     """Pick the Coming up entries and say whether nothing is due soon.
 
+    People are never listed, but one with something waiting still counts: the
+    page must not say nothing is due while their own page says otherwise.
+
     Args:
-        views (list[dict[str, Any]]): Entity views, without people.
+        views (list[dict[str, Any]]): Every entity view, people included.
         stale (bool): True when the entity data is older than its threshold.
 
     Returns:
         tuple[list[dict[str, Any]], bool]: The entities with a date, or overdue
         or due soon without one, most urgent first; and True only when the
-        data is fresh and every open and every listed entity reports current.
+        data is fresh, every open entity reports current, and so does
+        everyone and everything with something waiting.
     """
-    listed = sorted(
-        (v for v in views if v["next_date"] or _state(v) in _NEEDS_ATTENTION),
-        key=_urgency,
-    )
-    open_views = [v for v in views if not is_closed(v)]
+    waiting = [v for v in views if _is_waiting(v)]
+    listed = sorted((v for v in waiting if not is_person(v)), key=_urgency)
+    open_views = [v for v in views if not is_person(v) and not is_closed(v)]
     nothing_due = (
         not stale
         and bool(open_views)
-        and all(_state(v) is State.CURRENT for v in (*open_views, *listed))
+        and all(_state(v) is State.CURRENT for v in (*open_views, *waiting))
     )
     return listed, nothing_due
 
@@ -407,10 +421,8 @@ async def home_context(request: Request) -> dict[str, Any]:
         dict[str, Any]: Template values for ``pages/home.html``.
     """
     lists = await list_freshness()
-    upcoming, nothing_due = coming_up(
-        [entity_view(row) for row in await cache.get_entities() if not is_person(row)],
-        stale=lists["entities_stale"],
-    )
+    views = [entity_view(row) for row in await cache.get_entities()]
+    upcoming, nothing_due = coming_up(views, stale=lists["entities_stale"])
     admin = include_confidential(request)
     documents = await cache.get_documents(include_confidential=admin)
     recent = sorted(documents, key=lambda d: str(d["added_at"] or ""), reverse=True)[
@@ -420,6 +432,11 @@ async def home_context(request: Request) -> dict[str, Any]:
         "upcoming": upcoming[:_UPCOMING_LIMIT],
         "more_upcoming": len(upcoming[_UPCOMING_LIMIT:]),
         "nothing_due": nothing_due,
+        # Includes dates that Coming up does not list, so the page never says
+        # there are none while a person's or closed entity's page shows one.
+        "dates_on_file": any(
+            v["next_date"] or _state(v) in _NEEDS_ATTENTION for v in views
+        ),
         **lists,
         "recent_documents": recent,
         "chat": await chat_panel_state(is_admin=is_admin(request)),

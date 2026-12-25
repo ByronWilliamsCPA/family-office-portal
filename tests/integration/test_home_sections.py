@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 
 NOTHING_DUE = "Nothing is due soon."
 CANNOT_TELL = "No due dates are on file, so this page cannot tell you what is due."
+# For when a date or a flag is on file for something Coming up does not list.
+CANNOT_TELL_PLAIN = "This page cannot tell you what is due."
 NOT_INCLUDED = "The home, vehicles, and loans are not included yet."
 OUT_OF_DATE = "This may be out of date."
 ACCOUNTS_CHANGED = "The list of accounts changed"
@@ -190,6 +192,106 @@ async def test_one_entity_that_is_not_current_removes_the_reassurance(
     section = _section(await _html(client, "/"), "upcoming-heading")
     assert NOTHING_DUE not in section
     assert "Example Oak LLC" in section
+
+
+@pytest.mark.parametrize(
+    ("compliance", "offset"),
+    [
+        ("overdue", -20),
+        ("overdue", None),
+        ("due_soon", 10),
+        ("due_soon", None),
+        (None, 10),
+    ],
+)
+async def test_a_person_with_something_waiting_removes_the_reassurance(
+    client: httpx.AsyncClient, db: Path, compliance: str | None, offset: int | None
+) -> None:
+    """A person is not listed, but their own date still counts against it."""
+    _entity(db, "Example Oak LLC", compliance="current", next_date=_day(200))
+    _entity(
+        db,
+        "Example Relative",
+        kind="individual",
+        compliance=compliance,
+        next_date=None if offset is None else _day(offset),
+    )
+    section = _section(await _html(client, "/"), "upcoming-heading")
+    assert NOTHING_DUE not in section
+    assert "Example Relative" not in section
+    assert "Example Oak LLC" in section
+
+
+async def test_a_person_who_is_current_keeps_the_reassurance(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """A date far enough off is no reason to stay quiet."""
+    _entity(db, "Example Oak LLC", compliance="current", next_date=_day(200))
+    _entity(
+        db,
+        "Example Relative",
+        kind="individual",
+        compliance="current",
+        next_date=_day(300),
+    )
+    section = _section(await _html(client, "/"), "upcoming-heading")
+    assert NOTHING_DUE in section
+    assert "Example Relative" not in section
+
+
+@pytest.mark.parametrize(
+    ("kind", "status"), [("individual", "active"), ("llc", "inactive")]
+)
+async def test_a_date_that_is_not_listed_is_not_called_missing(
+    client: httpx.AsyncClient, db: Path, kind: str, status: str
+) -> None:
+    """With only a person or a closed entity dated, "no dates on file" is false."""
+    _entity(
+        db,
+        "Example Dated",
+        kind=kind,
+        status=status,
+        compliance="current",
+        next_date=_day(10),
+    )
+    section = _section(await _html(client, "/"), "upcoming-heading")
+    assert NOTHING_DUE not in section
+    assert CANNOT_TELL not in section
+    assert CANNOT_TELL_PLAIN in section
+    assert "Example Dated" not in section
+
+
+@pytest.mark.parametrize("compliance", ["current", "unknown", None])
+async def test_closed_entities_are_not_coming_up(
+    client: httpx.AsyncClient, db: Path, compliance: str | None
+) -> None:
+    """A closed entity's old date neither takes a place nor stops the good news."""
+    for number in range(5):
+        _entity(
+            db,
+            f"Example Closed{number} LLC",
+            compliance=compliance,
+            next_date=_day(100 + number),
+            status="inactive",
+        )
+    _entity(db, "Example Oak LLC", compliance="current", next_date=_day(200))
+    section = _section(await _html(client, "/"), "upcoming-heading")
+    assert re.findall(r"Example \w+ LLC", section) == ["Example Oak LLC"]
+    assert NOTHING_DUE in section
+    assert 'href="/entities"' not in section
+
+
+async def test_a_closed_entity_that_still_owes_a_filing_is_coming_up(
+    client: httpx.AsyncClient, db: Path
+) -> None:
+    """A final filing is still owed, so it stays listed under its own label."""
+    _entity(db, "Example Oak LLC", compliance="current", next_date=_day(200))
+    _entity(db, "Example Closed LLC", compliance="overdue", status="inactive")
+    section = _section(await _html(client, "/"), "upcoming-heading")
+    assert "Example Closed LLC" in section
+    assert "Overdue" in section
+    assert "Inactive" not in section
+    assert NOTHING_DUE not in section
 
 
 async def test_old_data_removes_the_reassurance(

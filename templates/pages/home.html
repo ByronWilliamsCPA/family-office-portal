@@ -36,7 +36,7 @@
     {% if nothing_due %}
     <p class="text-slate-600">Nothing is due soon.</p>
     {% elif not upcoming %}
-    <p class="text-slate-600">No due dates are on file, so this page cannot tell you what is due.</p>
+    <p class="text-slate-600">{% if dates_on_file %}This page cannot tell you what is due.{% else %}No due dates are on file, so this page cannot tell you what is due.{% endif %}</p>
     {% endif %}
     {% if upcoming %}
     <ul class="divide-y divide-stone-200">
