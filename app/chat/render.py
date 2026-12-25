@@ -34,7 +34,11 @@ if TYPE_CHECKING:
 
 # Stray markdown marks. Only whole lines and matched pairs go, so a masked
 # account number or a blank signature line is left as written.
-_FENCE_LINE = re.compile(r"^[ \t]*(?:```|~~~)[^\n]*(?:\n|\Z)", re.MULTILINE)
+# Only the fence and a language word. A line with more on it is answer text
+# someone wrapped in fence marks, and dropping it would lose the answer.
+_FENCE_LINE = re.compile(
+    r"^[ \t]*(?:```|~~~)[ \t]*[\w+-]*[ \t]*(?:\n|\Z)", re.MULTILINE
+)
 _TABLE_RULE = re.compile(
     r"^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+(?:[ \t]*:?-+:?)?[ \t]*(?:\n|\Z)",
     re.MULTILINE,
@@ -148,11 +152,15 @@ def _title_forms(citation: DocumentCitation) -> tuple[str, tuple[str, ...], str]
 def _number_named(number: str, answer: str) -> bool:
     if not number:
         return False
-    # A bare whole number is too common to mean anything on its own.
-    lead = r"reference\s+" if number.isdigit() else ""
+    # Family documents number their sections the same way ("Section 4.4"), so
+    # a number counts only when it is cited as a tax-law source. A whole number
+    # in brackets is usually a list marker, so it needs the words.
+    lead = r"\b(?:reference|ref\.?|tax[ -]law)\s+"
+    if not number.isdigit():
+        lead = rf"(?:{lead}|[(\[]\s*(?:see\s+)?)"
     # Not part of a longer number or a money or percentage figure.
     figure = r"[\w%]|[.,]\d|\s*(?:percent|thousand|million|billion)\b"
-    pattern = rf"{lead}(?<![\w$.,]){re.escape(number)}(?!{figure})"
+    pattern = rf"{lead}{re.escape(number)}(?!{figure})"
     return re.search(pattern, answer, re.IGNORECASE) is not None
 
 
@@ -160,8 +168,9 @@ def _named_in(results: Sequence[SearchResult], answer: str) -> list[bool]:
     """Say for each result whether the answer names its source.
 
     A document is named by its title, a tax-law passage by its reference
-    number. When the answer gives a title with a date, only the versions with
-    a date it gave count for that title.
+    number, written as a reference or in brackets. When the answer gives a
+    title with a date, only the versions with a date it gave count for that
+    title.
 
     Args:
         results (Sequence[SearchResult]): Search results, best first.

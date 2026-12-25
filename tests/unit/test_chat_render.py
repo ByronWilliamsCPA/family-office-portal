@@ -201,6 +201,50 @@ def test_a_tax_law_source_is_named_by_its_reference_number(
     assert len(_named(answer, tax_result("c"))) == count
 
 
+@pytest.mark.parametrize(
+    ("answer", "count"),
+    [
+        ("Section 4.4 of the Operating Agreement says it is paid quarterly.", 0),
+        ("Under paragraph 4.4 the manager decides.", 0),
+        ("The lot is 4.4 acres.", 0),
+        ("Article 4.4 (Gifts to members) of the agreement covers this.", 0),
+        ("See (Section 4.4 of the Operating Agreement).", 0),
+        ('The heading reads "4.4: Gifts" in the agreement.', 0),
+        ("See reference 4.4.", 1),
+        ("That is covered [4.4].", 1),
+        ("The exclusion applies (see 4.4).", 1),
+        ('Tax law 4.4, "Gifts" covers this.', 1),
+    ],
+)
+def test_a_section_number_is_not_a_tax_law_reference(answer: str, count: int) -> None:
+    """Family documents number their sections the same way."""
+    assert len(_named(answer, tax_result("c"))) == count
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "```Yes, distributions are quarterly.```",
+        "~~~ about $5,000 is held back.",
+        "```Yes```",
+    ],
+)
+def test_a_one_line_answer_inside_fence_marks_is_not_erased(answer: str) -> None:
+    """Only a line that is nothing but a fence is dropped."""
+    out = answer_paragraphs(answer)
+    assert len(out) == 1
+    assert "`" not in out[0]
+    assert any(word in out[0] for word in ("Yes", "$5,000"))
+
+
+@pytest.mark.parametrize("fence", ["```", "~~~", "```text", "  ``` python  "])
+def test_fence_lines_are_still_dropped(fence: str) -> None:
+    """A real fenced block loses its two fence lines."""
+    closing_fence = fence.strip()[:3]
+    out = answer_paragraphs(f"{fence}\nLine one\n{closing_fence}")
+    assert out == ("Line one",)
+
+
 def test_markdown_marks_are_stripped_without_rendering_anything() -> None:
     """A reader must not see hash marks, asterisks, backticks or rule rows."""
     out = answer_paragraphs(
