@@ -64,7 +64,7 @@ from tests.unit.chat_fakes import FakeSearcher, doc_result
 hits = (
     doc_result(
         "## Article 4\\n\\nThe trustee may distribute income to the beneficiaries "
-        "each quarter, and principal for health or education. " * 4,
+        "each quarter, and principal for health or education.\\n\\n" * 4,
         document_id="trust-1", pages=(4, 5),
     ),
     doc_result("Distributions of the company are made yearly.",
