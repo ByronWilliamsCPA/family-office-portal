@@ -35,8 +35,8 @@ uv run uvicorn app.main:app --reload --port 8000
 # Run the full test suite with coverage
 uv run pytest
 
-# Run a single test file
-uv run pytest tests/unit/test_middleware.py -v
+# Run a single test file (--no-cov: one file cannot meet the 80% coverage gate)
+uv run pytest tests/unit/test_middleware.py -v --no-cov
 
 # Type check
 uv run basedpyright
@@ -131,8 +131,10 @@ directly. Its only inbound write is the balance intake
 (`POST /api/v1/balances`), where a collector delivers account balances into the
 portal's own SQLite cache (ADR-003 and ADR-005 amendments of 2026-10-05).
 
-**Current phase**: the portal foundation is built: settings, SQLite schema, cache
-readers, refresh scheduler, Authentik auth, five section templates, Docker image.
+**Current phase**: most of the code for the first release is built: sign-in, the
+five sections, balance intake and totals, document finding, preview, download and
+search inside documents, the question panel, backups and the Docker image. What is
+left is in `docs/planning/roadmap.md`.
 
 Key documents to read before making architectural or data-model decisions:
 
@@ -294,8 +296,9 @@ Never implement password-based auth, OAuth flows, or session cookies.
     the section is as fresh as the provider whose latest delivery is oldest
   - `documents` (llc-manager documents endpoint): 24 hours
 - Viewers and Admins see the same balance figures (totals, per-owner totals,
-  and cash account names). Only confidential documents and the `/admin` pages
-  are limited to Admin.
+  and cash account names). Confidential documents and the `/admin` pages are
+  limited to Admin, and so is the question panel unless `CHAT_ENABLED_FOR` is
+  `all`.
 - A stale section must show the last cached value plus a "last updated [time]" label.
   Never show a blank section or an unhandled error to a primary user.
 - Never add a reassurance for a state the cache cannot support. Home says
@@ -427,8 +430,10 @@ startup checks only; no client calls data-ingestor yet). Startup exits 1, naming
 the key variable, when a URL is set and its key is unset, empty or whitespace. A
 key with no URL is allowed and logged at info level. A set URL that is not http
 or https with a usable host and port also exits 1. A backend with no URL is
-"not connected": its refresh jobs skip and its pages show "Not connected yet"
-(see the ADR-003 amendment of 2026-09-30).
+"not connected": its refresh jobs skip, and llc-manager pages show "Not
+connected yet" (Portfolio leaves out the securities table without
+pp-security-master; Finances says the coin list is not available yet without
+xero_crypto; see the ADR-003 amendment of 2026-09-30).
 
 Other optional variables, with documented defaults: `FO_ADMIN_GROUP`
 (`fo-admin`), `FO_VIEWER_GROUP` (`fo-viewer`), `BACKEND_TIMEOUT_SECONDS` (10),

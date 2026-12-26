@@ -22,7 +22,7 @@ Most project context, conventions, and rules are written for Claude Code.
 
 - **CLAUDE.md** (project root): full development rules, tech stack conventions,
   auth requirements, data layer rules, testing targets, and command reference.
-- **AGENTS.md** (project root): agent types used in development.
+- **AGENTS.md** (project root): instructions for other agentic coding assistants.
 - **docs/planning/tech-spec.md**: canonical stack, schema, endpoints, env vars.
 - **docs/architecture/adr/**: architecture decision records.
 

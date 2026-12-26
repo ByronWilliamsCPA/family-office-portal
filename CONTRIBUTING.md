@@ -57,8 +57,8 @@ Example: `fix(middleware): validate aud claim before returning 200`
 - Overall line coverage must remain at or above 80%.
 - Critical paths (Authentik JWT middleware in `app/middleware/`, cache reads and staleness
   logic in `app/cache.py`) must remain at or above 95% coverage.
-- Run `uv run pytest` locally before opening a PR. CI will run unit and integration
-  test suites on every push.
+- Run `uv run pytest` locally before opening a PR. CI runs the unit and integration
+  test suites on pull requests and on pushes to `main` and `develop`.
 - New features must include unit tests; resilience scenarios (backend 500s,
   stale data) must include integration coverage per ADR-003.
 

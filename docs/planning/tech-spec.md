@@ -392,8 +392,9 @@ Rules for every pair:
 - A URL that is not http or https with a usable host and port: the application
   exits 1 and the error names the variable, never the value.
 - No URL: the backend is "not connected". Its scheduled refresh jobs log one
-  line and make no outbound call, and pages that show its data say "Not connected
-  yet" instead of an error.
+  line and make no outbound call, and pages never show an error for it: Documents,
+  Entities and Home say "Not connected yet", Finances says a list of each coin or
+  token is not available yet, and Portfolio leaves the per-security table out.
 - Every request to a connected backend carries `X-API-Key`; there is no path that
   sends one without it.
 
@@ -501,7 +502,9 @@ requires Admin. The principal (username, email, name, role) is stored on
 - Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy:
   same-origin`, `X-Frame-Options` and a Content-Security-Policy (frames, plugins, base
   URL, scripts from the portal only with eval allowed for HTMX, and forms posted only
-  to the portal and the sign-in origin). HSTS belongs to Traefik.
+  to the portal and the sign-in origin). A document preview or download instead uses
+  `X-Frame-Options: SAMEORIGIN` and a policy that only limits framing to the portal
+  (`frame-ancestors 'self'`). HSTS belongs to Traefik.
 - Pages are `Cache-Control: private, no-store`; static files are `no-cache`. HTMX keeps
   no page history. `#ASSUME` the tablet's browser honours `no-store` on Back, so nothing
   shows after sign-out. `#VERIFY` on the tablet (not done yet). A downloaded file stays
@@ -559,11 +562,12 @@ or an error message visible to primary users. Backend errors during refresh are 
   is plain text in `exception`, without local variables. Uvicorn writes the request
   log in its own format.
 - **Levels**: INFO (start-up, successful refreshes, refused sign-ins with a reason
-  category), WARNING (failed refreshes, `data_stale`, rate limits), ERROR (failed
-  backups, failed searches)
+  category, a person held back by the question or search limit), WARNING (failed
+  refreshes, `data_stale`, a backend's rate limit), ERROR (failed backups, failed
+  searches)
 - **Never log**: financial values, keys, tokens, names, document contents, search or
   question text, email addresses. One exception: an `auth_denied` line with
-  `reason=admin_required` carries the sign-in username, which can be a name or an
+  `reason` set to `admin_required` carries the sign-in username, which can be a name or an
   email address.
 
 ## 7. Performance Requirements

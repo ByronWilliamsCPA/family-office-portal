@@ -104,16 +104,18 @@ to, and use without help for the jobs they care about most:
 
 Two dependencies follow from this scope:
 
-- The question panel cannot work without document search: with search off, its
-  answer says so. B5 is therefore on the critical path for both.
+- The question panel cannot work without document search: with search off, the panel
+  says it is not connected and takes no questions. B5 is therefore on the critical
+  path for both.
 - The Portfolio account list needs only the balance delivery (B4), not a Portfolio
   backend (O5). The per-security table and the crypto positions show data only when
   `pp-security-master` and `xero_crypto` are connected (B7); the refresh jobs are
   scheduled (A11, done). If a backend is
   down after a successful refresh, the page shows its last cached figures with a
   "last updated" label, never an error. If no refresh has ever succeeded, there
-  is no such label: the page shows "Not updated yet", or "Not connected yet"
-  when the backend URL is unset (verified in the templates). **The per-security table is at risk for the initial release
+  is no such label: the Digital currency section shows "Not updated yet" (when the
+  backend URL is unset it says a list of each coin or token is not available yet),
+  and the per-security table is simply absent (verified in the templates). **The per-security table is at risk for the initial release
   (2026-11-04):** read from source, `pp-security-master` serves no HTTP API and
   `xero_crypto` serves no positions endpoint, so the jobs have nothing to call
   (see B7). Since 2026-11-07 the account list covers the page without them (O5).
@@ -174,7 +176,7 @@ These need the deployed portal, real data or the real tablet.
 | C6 | Both primary users find any document in under two minutes without help | Phase 4 success criterion |
 | C7 | Search: index one real document, then find it by what it says | Document search `#VERIFY` (ADR-008) |
 | C8 | Question panel: one real question answered with a source; an out-of-scope question is refused; with the model service stopped, a plain-English message appears and no error page | Question panel `#VERIFY` (ADR-009) |
-| C9 | The holdings figures on the Portfolio page and the crypto figures in the Digital currency section of the Finances page match the source systems; a backend returning 500 after a successful refresh shows the last figures with a "last updated" label (with no successful refresh yet the page says "Not updated yet" instead; cannot start until B7 is unblocked) | Portfolio data `#VERIFY` |
+| C9 | The holdings figures on the Portfolio page and the crypto figures in the Digital currency section of the Finances page match the source systems; a backend returning 500 after a successful refresh shows the last figures with a "last updated" label (with no successful refresh yet the Digital currency section says "Not updated yet" and the per-security table is absent; cannot start until B7 is unblocked) | Portfolio data `#VERIFY` |
 | C10 | Entities and Home: individual and household entries are now left out of the Entities list and Home's "coming up" list (they still show as owners, in documents by entity and on their own page). Confirm on real data that llc-manager returns them with the types `individual` and `household`, which is how the portal recognises them; whether its list returns them at all is not verified | Entity cache `#VERIFY` |
 
 ### D. Decisions (made 2026-11-03)
@@ -529,8 +531,8 @@ Design requirements kept for later work:
 - Source citations with every answer
 - No conversation history stored between sessions (privacy)
 
-The per-user rate limit (A10) is done. Remaining: B5 (search; without it the answer
-says search is off) and B6 to turn it on, and the checks in C8.
+The per-user rate limit (A10) is done. Remaining: B5 (search; without it the panel
+says it is not connected) and B6 to turn it on, and the checks in C8.
 
 ---
 
@@ -542,10 +544,10 @@ says search is off) and B6 to turn it on, and the checks in C8.
 | The collector cannot reach the portal directly, because a forward-auth route is in front of it | Medium | High | The collector delivers over a separate internal mutual-TLS route that is not behind forward auth and accepts only `POST` on the exact intake path (B4; ADR-005 amendments of 2026-10-05 and 2026-11-04; tech spec, "Balance intake"). Whether that route is live is not verified |
 | `llc-manager` entity or document fields differ from what the pages expect | Medium | Medium | Confirm the fields and type strings (B3) before relying on A5 |
 | `pp-security-master` API unstable (alpha) | High | Medium | Portfolio is in the initial release; the cache absorbs failures and a previously populated section shows stale data with a "last updated" label (A6 tests it, #75). Superseded in part by the next row |
-| The per-security table and crypto positions have no data source: pp-security-master serves no HTTP API and xero_crypto serves no positions endpoint (verified in code, 2026-11-04). Reduced since 2026-11-07: the Portfolio account list comes from the balance feed (O5) | High | Medium | The owner chooses a way forward (B7). Until then no refresh has succeeded, so the per-security table is absent and the Digital currency coin list shows no figures, with "Not updated yet" (or "Not connected yet" when the backend URL is unset) and no "last updated" label, never an error page |
+| The per-security table and crypto positions have no data source: pp-security-master serves no HTTP API and xero_crypto serves no positions endpoint (verified in code, 2026-11-04). Reduced since 2026-11-07: the Portfolio account list comes from the balance feed (O5) | High | Medium | The owner chooses a way forward (B7). Until then no refresh has succeeded, so the per-security table is absent and the Digital currency coin list shows no figures, with "Not updated yet" (or, when the backend URL is unset, a sentence that a list of each coin or token is not available yet) and no "last updated" label, never an error page |
 | The 24-hour balances staleness threshold has no margin against a daily collector: freshness is the oldest delivery among providers, so one provider that is late turns the whole Finances section stale (verified in the cache code; collector cadence from its documentation and stack defaults) | Medium | Medium | Owner option: raise the threshold (for example to 36 or 48 hours), or run the collector twice a day. Not decided |
 | Question panel enabled for everyone before a rate limit exists | Low | Medium | Mitigated: the per-user limit and one question at a time are in code (A10, #77). The limiter is in memory, so it assumes one worker, which the Dockerfile sets |
-| Search stack not deployed | Medium | High | B5 is on the critical path; without it search is off and the question panel cannot answer from documents |
+| Search stack not deployed | Medium | High | B5 is on the critical path; without it search is off and the question panel takes no questions at all |
 | PDF preview misbehaves in the tablet's browser | Medium | High | Test on the real tablet early (C2); download remains as the fallback |
 | The SQLite file is lost and the daily balance history with it | Low | High | Backup command with checks (#104) and restore steps in the runbook; scheduling it and copying it off the host are open items; no restore has been run on the real deployment |
 | Tablet layout problems that tests on a desktop never show | Medium | Medium | Browser checks at 1024x768 and 1366x768 are built (A7, #104) but run in a non-required CI job; a look on the tablet is still needed (C5) |

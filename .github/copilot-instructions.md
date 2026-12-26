@@ -38,5 +38,5 @@ It runs behind Authentik forward auth and is read-only from the user's perspecti
 - Do not use `poetry` or bare `pip install`; use `uv sync`
 - Do not bypass pre-commit hooks with `--no-verify`
 - Do not add `@pytest.mark.asyncio` to individual tests; `asyncio_mode = "auto"` runs them automatically
-- Do not load JavaScript from a CDN; only HTMX and Chart.js are permitted, vendored in `static/`
+- Do not load JavaScript from a CDN; only HTMX, Chart.js (both vendored) and small first-party chart scripts such as `static/balance_trend.js` are permitted, all served from `static/`
 - Do not create a login route, session middleware, or OAuth flow

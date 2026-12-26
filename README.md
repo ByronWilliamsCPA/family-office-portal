@@ -74,8 +74,8 @@ forward auth in front of it; see ADR-005 for the full homelab-infra contract.
 # Run full test suite with coverage
 uv run pytest
 
-# Run a specific test file
-uv run pytest tests/unit/test_middleware.py -v
+# Run a specific test file (--no-cov: one file cannot meet the 80% coverage gate)
+uv run pytest tests/unit/test_middleware.py -v --no-cov
 
 # Browser checks at tablet size (see tests/e2e/README.md for the setup they need)
 uv run pytest -m e2e --no-cov
@@ -116,7 +116,10 @@ Backends are optional, in pairs. Set both variables of a pair to connect a backe
 A URL with an unset, empty or whitespace key stops startup, and the error names the
 key variable. A key with no URL is allowed and logged at info level. A backend with
 no URL is "not connected": its refresh jobs skip with one log line and make no
-outbound call, and its pages show "Not connected yet".
+outbound call. Without llc-manager, the parts of the pages that need it show
+"Not connected yet"; without pp-security-master, Portfolio leaves out the table of
+securities; without xero_crypto, Finances says the list of coins and tokens is not
+available yet.
 
 Other optional variables, each with a documented default:
 

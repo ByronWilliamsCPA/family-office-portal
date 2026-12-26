@@ -108,8 +108,11 @@ These are not start-up checks, and a bad value does not stop the app:
   reason and treats search as not connected. The indexer commands exit 2.
 - `DISPLAY_TIMEZONE`. An unusable name logs `display_timezone_unusable` once and
   falls back to UTC, so check the log if "last updated" times look off by hours.
-- `CHAT_INSTRUCTIONS_PATH`. An unreadable file logs `chat_instructions_unavailable`
-  when someone asks a question, and the panel says it is not connected.
+- `CHAT_INSTRUCTIONS_PATH`. A missing, unreadable or empty file makes the panel say
+  it is not connected and offer no question box, so normally nothing is logged. A file
+  that is over 64 KB, not UTF-8 or only blank space still shows the box; each question
+  is then answered with "Questions are not connected yet. Please try again later." and
+  logs `chat_instructions_unavailable` with the reason.
 
 Every setting is listed by name, with its default, in `.env.example`. The app does
 not read a `.env` file itself; supply the values through the container environment
@@ -564,7 +567,7 @@ read the excerpts for identifying numbers that were not hidden.
 Each signed-in person is limited in the portal itself, in memory, keyed by the
 signed-in username (Admins and Viewers alike; the limiter never logs or shows it).
 The one log line that does carry a username is `auth_denied` with
-`reason=admin_required`, written when someone who is not an Admin is refused an
+`reason` set to `admin_required`, written when someone who is not an Admin is refused an
 admin page. Two settings, both optional, whole numbers above zero:
 
 | Setting | Default | Meaning |
@@ -624,10 +627,14 @@ unaffected:
   Please try later."
 - Model too slow: "The answer took too long. Please try again in a minute."
 - Search down: "Document search is not responding right now. Please try later."
-- Not configured: "Questions are not connected yet. Please try again later."
+- Not configured: the panel says "Not connected yet. Answers to questions will appear
+  here once it is connected." and offers no question box. A question sent from a page
+  opened before that gets a "not connected yet" sentence.
 
-When search or the model fails, the reply also shows the balances the question
-asked for, from the portal's own records, and links to Finances and Documents.
+When search or the model fails, the reply links to Finances and Documents. For a
+balance question it also lists every total from the portal's own records (all
+accounts and each kind, for all owners together), and it lists any account the
+question names.
 
 ## Secrets
 
@@ -699,17 +706,17 @@ Confirm one delivery succeeds afterwards.
 | --- | --- | --- | --- |
 | Container exits at start | A start-up check failed | `docker logs <portal-container>` for the `Missing` or `Invalid ... configuration` line, which names the variable | Correct that variable and restart; see "Start-up checks" |
 | A section is empty | Backend not connected, or connected but never refreshed | The page says "Not connected yet" or "Not updated yet"; `/admin/refresh-status` | Set the backend's URL and key pair, or fix the backend and trigger a refresh |
-| "Not connected yet" tiles | The backend URL is unset (or, for Finances balances, nothing has been delivered) | `.env.example` entry for that backend; for balances, the `balances` entry in refresh status | Set the URL and key; for balances, check the collector |
+| "Not connected yet" tiles | The `llc-manager` URL is unset (Documents, Entities and Home), or the question panel or search settings are missing. An unset `pp-security-master` or `xero_crypto` URL never shows this label (Portfolio leaves the per-security table out; Finances says a list of each coin or token is not available yet), and balances with nothing delivered show "Not updated yet" | `.env.example` entry for that setting; for balances, the `balances` entry in refresh status | Set the URL and key; for balances, check the collector |
 | "This may be out of date" labels | A refresh has failed for longer than the threshold | `last_error_message` in `/admin/refresh-status`; container log lines `refresh_failed`, `refresh_write_failed` | Fix the backend or the key, then `POST /admin/refresh/{service}`. Holdings failures from pp-security-master are expected now and then |
 | A refresh keeps failing with a rate-limit error | The backend answers HTTP 429 and is still limiting after the retries | `last_error_message` in `/admin/refresh-status` starts with `HTTPStatusError` and mentions 429; container log event `backend_rate_limited`, which carries the request path, the wait in seconds and the retries left, never a header, key or query | Wait for the backend's limit window to pass and trigger the refresh again; if it repeats, check with the backend's owner whether something else is calling it. This handling is covered by tests only; it is not yet seen against the real backends. A `RefreshInterruptedError` right after a stop or restart is expected (a scheduled retry was cut short by the shutdown); the next run tries again |
 | 403 for everyone | Secret mismatch after a rotation, new provider ID not applied, proxy not forwarding `X-authentik-jwt`, clock skew above 10 seconds, or group names not matching `FO_ADMIN_GROUP` and `FO_VIEWER_GROUP` | The middleware log line names a reason category, never the token | Finish the rotation steps, align `AUTHENTIK_AUDIENCE` and `AUTHENTIK_ISSUER`, check the proxy contract in ADR-005 and the host clock |
 | 403 for one person | Not in either group | Their group membership in Authentik | Add them to the right group; a removed user can keep a role for up to 24 hours |
 | 404 on `/api/v1/balances` | `BALANCE_INTAKE_API_KEY` is unset or blank | Is the setting present in the container environment | Set it (32 or more printable ASCII characters) and restart. A 401 instead means the key is wrong |
-| Question panel says it is not connected | Model settings, instructions file or search missing | Container log: `chat_instructions_unavailable`, `document_search_misconfigured`; the sentence shown names which part | Complete the list under "The question panel and search" |
+| Question panel says it is not connected | Model settings, instructions file or search missing | The panel's sentence does not name the part. Check `LLM_BASE_URL` and `LLM_API_KEY`, that the file at `CHAT_INSTRUCTIONS_PATH` exists, is readable and is not empty (a missing file normally logs nothing), and the search settings (log event `document_search_misconfigured` appears for a wrong value, not for an unset one) | Complete the list under "The question panel and search" |
 | A Viewer's answers cite no family documents | Document ids in the search index do not match llc-manager's, or the documents refresh has not run | Log event `chat_passages_hidden` (a count only; it appears only for Viewer questions) | Compare the chunk-set file names with the ids from llc-manager, and run the live chat checks (roadmap C7, C8) once as a Viewer |
 | Panel not shown to a Viewer | `CHAT_ENABLED_FOR` is `admin` or `none` | The setting | Set `all` when you decide to open it; see "Per-user rate limits" |
 | A person is told to wait | The per-user limit or the one-question-at-a-time rule | Log event `chat_rate_limited`, which carries the reason (`in_flight`, `per_minute` or `per_hour`) and the retry seconds only; the response has a `Retry-After` header | Wait and ask again; if the limit is too tight for the household, raise `CHAT_RATE_LIMIT_PER_MINUTE` or `CHAT_RATE_LIMIT_PER_HOUR` and restart |
-| First page after a restart is slow or old | Every job runs at start-up, and backends are called with a timeout of `BACKEND_TIMEOUT_SECONDS` (default 10) | `/admin/refresh-status` after a minute; this cause is unconfirmed on the real deployment | Wait for the start-up refresh to finish; if it repeats, look for a restart loop |
+| First page after a restart is slow or old | Every refresh runs at start-up, and backends are called with a timeout of `BACKEND_TIMEOUT_SECONDS` (default 10) | `/admin/refresh-status` after a minute; this cause is unconfirmed on the real deployment | Wait for the start-up refresh to finish; if it repeats, look for a restart loop |
 | SQLite "database is locked" | A second writer: another worker, another container on the same file, or an open manual `sqlite3` session holding a write | Worker count is 1; `docker ps` for a second container using the volume; close manual sessions | Run one worker and one container per database file. Writes wait up to 5 seconds before giving up |
 
 ## Not yet proven
