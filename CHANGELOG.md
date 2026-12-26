@@ -136,7 +136,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - sonar-project.properties for SonarCloud configuration
 - .codecov.yml for Codecov configuration
 - Route stubs for all five portal sections (home, documents, finances, portfolio, entities) plus admin refresh triggers and liveness probe; each endpoint returns the correct typed response or HTML placeholder
-- Pydantic response models for all typed endpoints: `HealthResponse`, `RefreshStatusResponse`, `RefreshTriggerRequest`, `RefreshTriggerResponse` in `app/models.py`
+- Pydantic response models for all typed endpoints: `HealthResponse`, `RefreshStatusResponse`, `RefreshTriggerRequest`, `RefreshTriggerResponse` and, for the balance intake added later, `BalanceReceipt` in `app/models.py`
 - OpenAPI enrichment: per-route `summary`, `status_code`, `responses`, and `tags` on every route decorator; app-level metadata (title, description, version, contact, license, tags) in the `FastAPI()` constructor
 - Postman collection generator script (`scripts/generate_postman.py`) that builds a Newman-compatible collection from the live OpenAPI schema
 - Committed Postman collection (`docs/api/postman-collection.json`) generated from the Phase 0 route stubs
@@ -196,7 +196,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Question panel: a picture the portal cannot read, or an instructions file it cannot use, no longer uses up one of a person's questions
+- Question panel: a photo with a damaged camera-details field is now read instead of answering "Something went wrong"; a picture the portal cannot read, or an instructions file it cannot use, no longer uses up one of a person's questions
 - Scheduler: a refresh that meets an HTTP 429 from a backend (llc-manager is expected to allow about 60 requests per minute) now waits for the `Retry-After` header (whole seconds only; a missing, HTTP-date or malformed value waits 30 seconds; never less than 1 second or more than 60 seconds) and retries, at most 3 retries per refresh in total across all pages. When the backend is still limiting, the refresh fails the usual way: cached rows stay, `refresh_log` records an error, and the section shows its last data with the "last updated" label. A rate-limited later page is retried alone; a page set that cannot be completed is never written as a partial set. A scheduled run's wait ends at once when the app shuts down, and that refresh fails without writing; a manual trigger's wait is not interrupted, so a stop during it waits until the wait ends or the container is force-killed (up to about 3 minutes plus request time). Each rate-limited wait logs `backend_rate_limited` with the request path, wait and retries left
 - Portfolio page: with the backend connected and no holdings cached yet, the empty message now reads "There are no investments to show yet. They will appear after the next update." instead of saying the portfolio is not yet connected
 - CI: the scheduled Qlty health scan runs `qlty check --all --no-fail` in its own job instead of the shared reusable workflow, which passed both `--fail-level` and `--no-fail` and made the qlty CLI exit with a usage error

@@ -116,8 +116,9 @@ Backends are optional, in pairs. Set both variables of a pair to connect a backe
 A URL with an unset, empty or whitespace key stops startup, and the error names the
 key variable. A key with no URL is allowed and logged at info level. A backend with
 no URL is "not connected": its refresh jobs skip with one log line and make no
-outbound call. Without llc-manager, the parts of the pages that need it show
-"Not connected yet"; without pp-security-master, Portfolio leaves out the table of
+outbound call. Without llc-manager, Documents, Entities and the date and document
+cards on Home show "Not connected yet", and owner totals list money under "Owner
+not on file"; without pp-security-master, Portfolio leaves out the table of
 securities; without xero_crypto, Finances says the list of coins and tokens is not
 available yet.
 

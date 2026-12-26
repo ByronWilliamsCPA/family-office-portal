@@ -392,9 +392,12 @@ Rules for every pair:
 - A URL that is not http or https with a usable host and port: the application
   exits 1 and the error names the variable, never the value.
 - No URL: the backend is "not connected". Its scheduled refresh jobs log one
-  line and make no outbound call, and pages never show an error for it: Documents,
+  line and make no outbound call, and its section pages show no error: Documents,
   Entities and Home say "Not connected yet", Finances says a list of each coin or
   token is not available yet, and Portfolio leaves the per-security table out.
+  Documents cached before the `llc-manager` URL was removed are still listed on an
+  entity page, and opening one answers 503 with a plain "cannot be opened right
+  now" page.
 - Every request to a connected backend carries `X-API-Key`; there is no path that
   sends one without it.
 
