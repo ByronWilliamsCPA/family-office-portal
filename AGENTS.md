@@ -36,7 +36,9 @@ pyproject.toml uv project manifest and tool configuration
 
 ## Key conventions
 
-- **Language**: Python 3.12 only (not 3.13 or later), no 3.10/3.11 compatibility shims
+- **Language**: Python 3.12 for development and the container; application code must also run on
+  3.10, the oldest supported version (CI tests 3.10 to 3.14), so use nothing added in
+  3.11 or later
 - **Package manager**: uv (not pip, not Poetry)
 - **Type checker**: basedpyright strict mode (not mypy)
 - **Linter/formatter**: ruff
@@ -68,7 +70,8 @@ These rules are non-negotiable, mirrored from CLAUDE.md so non-Claude agents
   queries Qdrant during the request. The question panel's `POST /chat/ask` also calls the search function and the
   chat model during the request (`app/chat/`). See ADR-003, ADR-007, ADR-008
   and ADR-009.
-- **Python 3.12 only.** Do not introduce 3.13 syntax or features.
+- **Python 3.10 is the floor.** Do not use syntax or standard library additions from
+  3.11 or later in application code.
 - **No CDN-loaded assets in production.** HTMX and Chart.js are vendored
   static files; never reference a CDN URL in templates.
 - **Never log financial values, document contents, or full email addresses.**

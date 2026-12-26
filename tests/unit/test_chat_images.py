@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import base64
 import io
+import struct
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageOps
 
 from app.chat import images
 from app.chat.images import MAX_EDGE_PX, ImageError, prepare_image
@@ -151,3 +152,67 @@ def test_exif_orientation_is_applied_and_metadata_dropped() -> None:
     with Image.open(io.BytesIO(prepared.data)) as result:
         assert not result.getexif()
     assert b"SyntheticMaker" not in prepared.data
+
+
+def _exif_with_a_text_number(orientation: int) -> bytes:
+    """EXIF whose XResolution holds text where a number belongs.
+
+    Built by hand because Pillow will not write it.
+    """
+    entries = struct.pack("<HHIHH", 0x0112, 3, 1, orientation, 0)
+    entries += struct.pack("<HHI4s", 0x011A, 2, 4, b"abc\x00")
+    directory = struct.pack("<IH", 8, 2) + entries + struct.pack("<I", 0)
+    return b"Exif\x00\x00II*\x00" + directory
+
+
+@pytest.mark.parametrize("fmt", ["JPEG", "PNG", "WEBP"])
+def test_a_badly_typed_exif_field_does_not_lose_a_good_picture(fmt: str) -> None:
+    """The picture is still read and turned upright.
+
+    ``ImageOps.exif_transpose`` raises ``TypeError`` on this block when it
+    rewrites it.
+    """
+    out = io.BytesIO()
+    Image.new("RGB", (60, 20), (90, 90, 90)).save(
+        out, format=fmt, exif=_exif_with_a_text_number(6)
+    )
+    prepared = prepare_image(out.getvalue())
+    assert (prepared.width, prepared.height) == (20, 60)
+
+
+@pytest.mark.parametrize("orientation", range(1, 9))
+def test_every_orientation_matches_pillow(orientation: int) -> None:
+    """Each EXIF orientation gives the same picture as Pillow's own method."""
+    source = Image.new("RGB", (60, 20), (255, 255, 255))
+    source.paste((200, 0, 0), (0, 0, 15, 5))
+    source.paste((0, 0, 200), (40, 12, 60, 20))
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    out = io.BytesIO()
+    source.save(out, format="PNG", exif=exif)
+    with Image.open(io.BytesIO(out.getvalue())) as opened:
+        expected = io.BytesIO()
+        ImageOps.exif_transpose(opened).convert("RGB").save(
+            expected, format="JPEG", quality=85
+        )
+    prepared = prepare_image(out.getvalue())
+    with (
+        Image.open(io.BytesIO(prepared.data)) as got,
+        Image.open(io.BytesIO(expected.getvalue())) as want,
+    ):
+        assert got.size == want.size
+        assert got.tobytes() == want.tobytes()
+
+
+@pytest.mark.parametrize("error", [TypeError, AttributeError, KeyError, struct.error])
+def test_any_decoder_failure_is_a_plain_error(
+    monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
+    """Whatever the decoder raises on an uploaded file, the person is told."""
+
+    def fail(_raw: bytes) -> str:
+        raise error
+
+    monkeypatch.setattr(images, "_decode", fail)
+    with pytest.raises(ImageError, match="not a picture"):
+        prepare_image(b"anything")

@@ -749,6 +749,26 @@ async def test_denial_logs_reason_but_never_the_token(
     assert "@example.com" not in flattened
 
 
+async def test_a_refused_admin_page_logs_the_username_but_no_name_or_email(
+    auth_settings: AuthentikSettings,
+    jwt_factory: Callable[..., str],
+) -> None:
+    """The one identity field in the logs is the one ``SECURITY.md`` admits to."""
+    token = jwt_factory(
+        username="pat.sample",
+        claims={"name": "Pat Sample", "email": "pat@example.org"},
+    )
+    with capture_logs() as logs:
+        await _get(auth_settings, headers={JWT_HEADER: token})
+        await _get(auth_settings, "/admin/thing", {JWT_HEADER: token})
+    assert [(e["event"], e.get("user")) for e in logs] == [
+        ("auth_denied", "pat.sample")
+    ]
+    flattened = json.dumps(logs)
+    assert "Pat Sample" not in flattened
+    assert "pat@example.org" not in flattened
+
+
 # --------------------------------------------------------------------------- #
 # Non-HTTP ASGI scopes
 # --------------------------------------------------------------------------- #

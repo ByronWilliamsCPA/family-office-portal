@@ -1862,6 +1862,38 @@ async def test_picture_errors_and_oversize_bodies_are_not_counted(
 
 
 @pytest.mark.usefixtures("chat_env", "searcher")
+async def test_unreadable_pictures_are_not_counted(
+    client: AsyncClient, model: FakeModel
+) -> None:
+    """A file that is not a picture reaches nothing, so it uses no quota."""
+    bad = [("image", ("a.png", b"nope", "image/png"))]
+    async with client as ac:
+        for _ in range(10):
+            response = await ac.post(
+                "/chat/ask", data={"question": QUESTION}, files=bad, headers=HX
+            )
+            assert response.status_code == 200
+        for _ in range(6):
+            assert (await _limited(ac)).status_code == 200
+    assert len(model.requests) == 6
+
+
+@pytest.mark.usefixtures("searcher")
+async def test_unusable_instructions_are_not_counted(
+    client: AsyncClient, chat_env: Path, model: FakeModel, limiter: ChatLimiter
+) -> None:
+    """A blank instructions file means not connected, so nothing is counted."""
+    await anyio.Path(chat_env).write_text("   \n", encoding="utf-8")
+    async with client as ac:
+        for _ in range(10):
+            response = await _limited(ac)
+            assert response.status_code == 200
+            assert MSG_NOT_CONNECTED in response.text
+    assert model.requests == []
+    assert limiter.in_flight_count == 0
+
+
+@pytest.mark.usefixtures("chat_env", "searcher")
 async def test_form_cap_refusals_are_not_counted(
     client: AsyncClient, model: FakeModel
 ) -> None:

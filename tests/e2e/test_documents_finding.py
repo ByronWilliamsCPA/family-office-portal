@@ -307,6 +307,35 @@ def test_a_jump_link_reaches_a_folder_far_down_and_back_returns(
     expect(jumps).to_be_in_viewport()
 
 
+@pytest.mark.parametrize(
+    "earlier", [[], ["Estate Planning (1)"]], ids=["from-the-top", "from-a-folder"]
+)
+def test_back_after_a_jump_reloads_from_where_the_address_points(
+    visit: Callable[..., ConsolePage], earlier: list[str]
+) -> None:
+    """The page is where Back is going before htmx reloads it.
+
+    htmx calls ``location.reload()`` inside ``popstate``, before the browser
+    has restored the position, so a page still scrolled down can come back
+    that way. A listener added here runs after htmx's and sees where it was:
+    at the top, or at the folder the address names.
+    """
+    page = visit("/documents").page
+    jumps = page.get_by_role("navigation", name="Jump to a folder")
+    for link in [*earlier, "Other (1)"]:
+        jumps.get_by_role("link", name=link).click()
+    expect(page.get_by_role("heading", name="Other")).to_be_in_viewport()
+    page.evaluate(
+        "addEventListener('popstate', () => { "
+        "const at = document.getElementById(location.hash.slice(1)); "
+        "sessionStorage.setItem('reloaded-from', "
+        "String(Math.round(at ? at.getBoundingClientRect().top : scrollY))) })"
+    )
+    page.go_back()
+    page.wait_for_function("sessionStorage.getItem('reloaded-from') !== null")
+    assert page.evaluate("sessionStorage.getItem('reloaded-from')") == "0"
+
+
 def test_back_after_a_jump_and_a_search_shows_what_the_address_says(
     visit: Callable[..., ConsolePage], library: PortalServer
 ) -> None:

@@ -17,9 +17,12 @@
 {% if folders %}
   {% if view == "category" %}
   {# A jump adds a history entry htmx does not know. Marking the entry it leaves
-     lets htmx reload it on Back after a search has rewritten the next one. #}
+     lets htmx reload it on Back after a search has rewritten the next one.
+     htmx starts that reload before the browser has scrolled back, so the page
+     can come back where it was left. The listener runs first (capture) and
+     moves to the folder the address names, or to the top. #}
   <nav aria-label="Jump to a folder" class="mb-6 flex flex-wrap items-center gap-x-6"
-       hx-on:click="if (!history.state) history.replaceState({htmx: true}, '')">
+       hx-on:click="if (!history.state) history.replaceState({htmx: true}, ''); window.addEventListener('popstate', function () { var at = document.getElementById(location.hash.slice(1)); if (at) at.scrollIntoView(); else window.scrollTo(0, 0) }, true)">
     <span class="text-slate-600" aria-hidden="true">Jump to:</span>
     {% for folder in folders %}
     <a class="inline-block py-2 text-blue-800 underline" href="#folder-{{ loop.index }}">{{ folder.title }} ({{ folder.documents | length }})</a>

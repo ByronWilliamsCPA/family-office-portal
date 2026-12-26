@@ -23,8 +23,8 @@
 
 ### Scheduler jobs
 
-Names and intervals come from `app/scheduler.py`. Every job also runs once when the
-app starts.
+Names and intervals come from `app/scheduler.py`. Every job except the stale-data
+check also runs once when the app starts.
 
 | Job | Runs | Fills |
 | --- | --- | --- |
@@ -32,14 +32,16 @@ app starts.
 | `refresh_holdings` | every 2 hours | `holdings` and `performance` |
 | `refresh_positions` | every 2 hours | `positions` |
 | `refresh_documents` | every 12 hours | `documents` |
-| `snapshot_balances_daily` | daily at 12:00 in `DISPLAY_TIMEZONE` | `balances_daily` (copies today's stored balances) |
+| `snapshot_balances_daily` | daily at 12:00 in `DISPLAY_TIMEZONE` | `balances_daily` (copies today's stored balances), and removes `refresh_log` rows older than 180 days, keeping each service's newest success and error |
+| `check_stale_data` | every hour, first 10 minutes after start | logs `data_stale` for data that stopped updating |
 
 A job never runs twice at once; a run that is still going makes the next one skip.
-The daily snapshot may start up to one hour late and still run. A backend with no URL
-set is "not connected": its job logs one line and makes no outbound call.
+Every job may start up to one hour late and still run. A refresh that cannot reach its
+backend, times out or gets a 5xx is tried again after 5 and then 15 minutes. A backend
+with no URL set is "not connected": its job logs one line and makes no outbound call.
 
-Because every job runs at start-up, each restart makes one call to every connected
-backend. A restart loop therefore calls the backends repeatedly.
+Because every refresh runs at start-up, each restart calls every connected backend. A
+restart loop therefore calls the backends repeatedly.
 
 ### Why the two commands stay out of the web process
 
@@ -47,8 +49,8 @@ Bulk embedding uses the same CPU as the query embeddings behind search and would
 compete with page requests. The web process never indexes. Run each command from
 the portal image as its own short-lived process, off hours, one at a time. The
 reasoning is in
-[ADR-006](architecture/adr/adr-006-document-indexer.md) (indexer and tax-law
-amendment) and [ADR-008](architecture/adr/adr-008-document-search.md) (search).
+[ADR-006](../architecture/adr/adr-006-document-indexer.md) (indexer and tax-law
+amendment) and [ADR-008](../architecture/adr/adr-008-document-search.md) (search).
 
 ### One worker, and why
 
@@ -58,7 +60,7 @@ Run exactly one `uvicorn` worker. Four things are per process:
 - Every SQLite write goes through one in-process lock, so a second process would
   mean a second writer (see "Backups" and "Troubleshooting").
 - The question panel allows two model calls at a time, counted per process, so N
-  workers would allow 2N calls ([ADR-009](architecture/adr/adr-009-chat-live-model-call.md)).
+  workers would allow 2N calls ([ADR-009](../architecture/adr/adr-009-chat-live-model-call.md)).
 - In-memory state in general is not shared between processes.
 
 The `Dockerfile` already sets this. Its `CMD` is:
@@ -80,7 +82,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 \
 ```
 
 The portal must be reachable only through the proxy with Authentik forward auth in
-front of it ([ADR-005](architecture/adr/adr-005-authentication-authentik-forward-auth.md)).
+front of it ([ADR-005](../architecture/adr/adr-005-authentication-authentik-forward-auth.md)).
 
 ## Start-up checks
 
@@ -106,8 +108,11 @@ These are not start-up checks, and a bad value does not stop the app:
   reason and treats search as not connected. The indexer commands exit 2.
 - `DISPLAY_TIMEZONE`. An unusable name logs `display_timezone_unusable` once and
   falls back to UTC, so check the log if "last updated" times look off by hours.
-- `CHAT_INSTRUCTIONS_PATH`. An unreadable file logs `chat_instructions_unavailable`
-  when someone asks a question, and the panel says it is not connected.
+- `CHAT_INSTRUCTIONS_PATH`. A missing, unreadable or empty file makes the panel say
+  it is not connected and offer no question box, so normally nothing is logged. A file
+  that is over 64 KB, not UTF-8 or only blank space still shows the box; each question
+  is then answered with "Questions are not connected yet. Please try again later." and
+  logs `chat_instructions_unavailable` with the reason.
 
 Every setting is listed by name, with its default, in `.env.example`. The app does
 not read a `.env` file itself; supply the values through the container environment
@@ -126,6 +131,7 @@ All of it lives in the one SQLite file at `SQLITE_PATH`.
 | `account_balances` | Current balances | Refilled by the collector's next delivery, not by any backend pull; balance pages are empty or stale until then |
 | `entities`, `holdings`, `performance`, `positions`, `documents` | Cache | Refilled by the refresh jobs from the backends |
 | `refresh_log` | Diagnostic log of refresh outcomes | Lost history only; nothing depends on it |
+| `dataset_refresh`, `stale_warnings` | When each dataset was last refreshed and last warned about | Refilled by the refresh jobs and the stale-data check |
 
 The Qdrant collections are not in this file. They are rebuilt by running the two
 commands again from the chunk files and the knowledge-base file.
@@ -211,9 +217,12 @@ sqlite3 "<backup-file>" "PRAGMA user_version;"
 ```
 
 Expect `ok` from the first, a row count and date range that match what you expect
-(each backup holds every day the one before it held), and a `user_version` equal to
-the highest migration number in `app/db.py`. Test a
-restore on a scratch copy now and then, so the first time you restore is not an
+(each backup holds every day the one before it held), and from the third the
+`user_version` the live database had when the backup was made (the command under
+"Upgrade" prints the live number). It can be higher than the running image's own
+schema number, because a roll back leaves the database's number as it is.
+
+Test a restore on a scratch copy now and then, so the first time you restore is not an
 emergency.
 
 ### Restore
@@ -221,8 +230,8 @@ emergency.
 1. Stop the portal container, so nothing writes while you replace the file.
 2. Move the old database aside together with its `-wal` and `-shm` files; do not
    delete them yet.
-3. Copy the chosen backup (a `.db` file; a `.db.refused` one lacks history) to
-   the path in `SQLITE_PATH`.
+3. Copy the chosen file (a backup or a `before-upgrade` copy, never a
+   `.db.refused` one, which lacks history) to the path in `SQLITE_PATH`.
 4. Make the file readable and writable by the container user (UID 65532 in the
    image), as the Dockerfile notes for the data volume.
 5. Start the portal. Start-up applies any missing schema migrations and the
@@ -231,20 +240,81 @@ emergency.
 6. Check `/health`, open Finances, and compare the trend against the backup's
    `balances_daily` date range.
 
-To go back to an older image after a schema upgrade, restore the
-`<database-file>.before-upgrade-from-v<number>` copy in the same way: an older
-image does not understand a newer schema. Balances delivered since the upgrade
-are not in that copy.
-
 ## Releasing
 
-1. Set the version in `pyproject.toml` and `app/__init__.py`, date that section of
-   `CHANGELOG.md`, and merge.
-2. Tag that commit on `main` as `vX.Y.Z` and push the tag. The Build Image
-   workflow checks the tag against `pyproject.toml`, then publishes and signs the
-   image tagged `X.Y.Z`. It does not move `latest`, the date tag or the `sha-`
-   tags that the main build published.
-3. Pin that version in the infrastructure repository.
+The Build Image workflow publishes every image, after a smoke test, and signs it.
+
+- A push to `main` publishes `sha-<7 characters of the commit>`, `latest` and the
+  date (`YYYYMMDD`). A push that changes only documentation or Markdown builds
+  nothing. `latest` and the date tag move, so do not pin them.
+- A release tag publishes `X.Y.Z` only:
+
+  1. Set the version in `pyproject.toml` and `app/__init__.py`, date that section of
+     `CHANGELOG.md`, and merge.
+  2. Tag that commit on `main` as `vX.Y.Z` and push the tag. The workflow refuses a
+     tag that does not match `pyproject.toml`. It does not move `latest`, the date
+     tag or the `sha-` tags that the main build published.
+
+The tag to pin is printed in the workflow run's summary.
+
+## Upgrade and roll back
+
+The deployment chooses the image: the infrastructure repository's portal stack pins
+it with `VERSION=<tag>`. Changing that value and redeploying are steps in that
+repository. Everything else here is about this image and its database.
+
+### Upgrade
+
+1. Write down the tag that runs now (the one to go back to) and the database's
+   schema number (the command below).
+2. Take a backup, check that it exits 0 and write down the file name in its
+   `backup_done` line (see "Take a backup"). Copy that file somewhere outside the
+   backup directory: later runs delete all but the newest backups.
+3. In the infrastructure repository, pin the new tag and redeploy the portal. Give
+   the sidecar that runs the indexer and tax-law commands the same tag.
+4. Start-up upgrades the database by itself. If the new image has a higher schema
+   number than the database, it first writes
+   `<database-file>.before-upgrade-from-v<old number>` beside the database, then
+   applies the migrations. If that copy cannot be made (for example, the disk is
+   full), the log ends with `Application startup failed`, the container stops and
+   the database is unchanged. An upgrade that keeps the schema number writes no
+   copy.
+5. Check `/health`, then sign in on the tablet and open the five sections. After a
+   few minutes read `/admin/refresh-status` and the container log.
+
+This prints the database's schema number. It is higher after step 4 than in step 1
+only if this upgrade raised it:
+
+```bash
+docker exec <portal-container> python -c "import os, sqlite3; print(sqlite3.connect(os.environ['SQLITE_PATH']).execute('PRAGMA user_version').fetchone()[0])"
+```
+
+The `before-upgrade` copy holds balances, like a backup. Delete it once the new
+version has proved itself.
+
+### Roll back
+
+1. **First try the older image on the database as it is.** In the infrastructure
+   repository, pin the previous tag and redeploy, then make the checks in step 5
+   above. Nothing is lost this way. An older image does not check the schema number
+   and applies no migration it does not know; every migration so far only adds
+   columns or tables. Checked by running the code (not the images) on 2026-12-25:
+   the code before schema 4 served every page, stored a balance delivery and wrote
+   the daily history on a schema 4 database, and the newer code ran on it again
+   afterwards. A later migration may not be as forgiving; its release notes must
+   say so.
+2. **Restore an earlier copy only if the older image fails on the database, or
+   the newer version damaged the data.** Use the backup from step 2 of "Upgrade",
+   or the newest good backup made before the upgrade. Use the `before-upgrade`
+   copy instead only if this upgrade raised the schema number, and check that the
+   file's modification time matches this upgrade: an upgrade that keeps the number
+   writes no copy, so a file with that name can be left from a much earlier one.
+   Follow "Restore" with the file you chose and start the older image. Everything
+   delivered since that copy was made is lost with it. The collector's next delivery brings
+   back current balances, but the daily history of the days in between cannot be
+   fetched again. The next backup may then report `backup_history_lost` (it does
+   when a backup made since the upgrade holds days the restored file lacks); see
+   "Take a backup".
 
 ## Scheduling the indexer and tax-law commands
 
@@ -460,7 +530,7 @@ In your own commands and notes, write the key as `<intake-key>`. To rotate it, s
 
 The panel on Home answers questions about documents and balances. Each question makes
 two live calls while the request is open: a document search, then the chat model
-([ADR-009](architecture/adr/adr-009-chat-live-model-call.md)). It works only when all
+([ADR-009](../architecture/adr/adr-009-chat-live-model-call.md)). It works only when all
 of this is in place:
 
 1. The chat model: `LLM_BASE_URL` and `LLM_API_KEY` set (and optionally `LLM_MODEL`,
@@ -495,8 +565,10 @@ read the excerpts for identifying numbers that were not hidden.
 ### Per-user rate limits
 
 Each signed-in person is limited in the portal itself, in memory, keyed by the
-signed-in username (Admins and Viewers alike; it is never logged or shown). Two
-settings, both optional, whole numbers above zero:
+signed-in username (Admins and Viewers alike; the limiter never logs or shows it).
+The one log line that does carry a username is `auth_denied` with
+`reason` set to `admin_required`, written when someone who is not an Admin is refused an
+admin page. Two settings, both optional, whole numbers above zero:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -530,7 +602,7 @@ What counts:
 - A question not finished after five minutes is treated as abandoned, so a hung
   upload cannot lock a person out.
 
-Limits of the design ([ADR-009](architecture/adr/adr-009-chat-live-model-call.md)):
+Limits of the design ([ADR-009](../architecture/adr/adr-009-chat-live-model-call.md)):
 
 - The counters are in memory, so a restart resets every quota. The model timeout and
   the two-call cap still bound the load across a restart.
@@ -555,10 +627,14 @@ unaffected:
   Please try later."
 - Model too slow: "The answer took too long. Please try again in a minute."
 - Search down: "Document search is not responding right now. Please try later."
-- Not configured: "Questions are not connected yet. Please try again later."
+- Not configured: the panel says "Not connected yet. Answers to questions will appear
+  here once it is connected." and offers no question box. A question sent from a page
+  opened before that gets a "not connected yet" sentence.
 
-When search or the model fails, the reply also shows the balances the question
-asked for, from the portal's own records, and links to Finances and Documents.
+When search or the model fails, the reply links to Finances and Documents. For a
+balance question it also lists every total from the portal's own records (all
+accounts and each kind, for all owners together), and it lists any account the
+question names.
 
 ## Secrets
 
@@ -592,7 +668,7 @@ If you recreate the provider rather than rotate its secret, it also gets a new c
 ID, so update `AUTHENTIK_AUDIENCE` in the same step. Keep the provider
 single-application: because the secret is shared with the provider, no other
 application may use it. Details are in
-[ADR-005](architecture/adr/adr-005-authentication-authentik-forward-auth.md) and
+[ADR-005](../architecture/adr/adr-005-authentication-authentik-forward-auth.md) and
 `SECURITY.md`.
 
 ### Rotating `BALANCE_INTAKE_API_KEY`
@@ -630,17 +706,17 @@ Confirm one delivery succeeds afterwards.
 | --- | --- | --- | --- |
 | Container exits at start | A start-up check failed | `docker logs <portal-container>` for the `Missing` or `Invalid ... configuration` line, which names the variable | Correct that variable and restart; see "Start-up checks" |
 | A section is empty | Backend not connected, or connected but never refreshed | The page says "Not connected yet" or "Not updated yet"; `/admin/refresh-status` | Set the backend's URL and key pair, or fix the backend and trigger a refresh |
-| "Not connected yet" tiles | The backend URL is unset (or, for Finances balances, nothing has been delivered) | `.env.example` entry for that backend; for balances, the `balances` entry in refresh status | Set the URL and key; for balances, check the collector |
+| "Not connected yet" tiles | The `llc-manager` URL is unset (Documents, Entities and Home), or the question panel or search settings are missing. An unset `pp-security-master` or `xero_crypto` URL never shows this label (Portfolio leaves the per-security table out; Finances says a list of each coin or token is not available yet), and balances with nothing delivered show "Not updated yet" | `.env.example` entry for that setting; for balances, the `balances` entry in refresh status | Set the URL and key; for balances, check the collector |
 | "This may be out of date" labels | A refresh has failed for longer than the threshold | `last_error_message` in `/admin/refresh-status`; container log lines `refresh_failed`, `refresh_write_failed` | Fix the backend or the key, then `POST /admin/refresh/{service}`. Holdings failures from pp-security-master are expected now and then |
 | A refresh keeps failing with a rate-limit error | The backend answers HTTP 429 and is still limiting after the retries | `last_error_message` in `/admin/refresh-status` starts with `HTTPStatusError` and mentions 429; container log event `backend_rate_limited`, which carries the request path, the wait in seconds and the retries left, never a header, key or query | Wait for the backend's limit window to pass and trigger the refresh again; if it repeats, check with the backend's owner whether something else is calling it. This handling is covered by tests only; it is not yet seen against the real backends. A `RefreshInterruptedError` right after a stop or restart is expected (a scheduled retry was cut short by the shutdown); the next run tries again |
 | 403 for everyone | Secret mismatch after a rotation, new provider ID not applied, proxy not forwarding `X-authentik-jwt`, clock skew above 10 seconds, or group names not matching `FO_ADMIN_GROUP` and `FO_VIEWER_GROUP` | The middleware log line names a reason category, never the token | Finish the rotation steps, align `AUTHENTIK_AUDIENCE` and `AUTHENTIK_ISSUER`, check the proxy contract in ADR-005 and the host clock |
 | 403 for one person | Not in either group | Their group membership in Authentik | Add them to the right group; a removed user can keep a role for up to 24 hours |
 | 404 on `/api/v1/balances` | `BALANCE_INTAKE_API_KEY` is unset or blank | Is the setting present in the container environment | Set it (32 or more printable ASCII characters) and restart. A 401 instead means the key is wrong |
-| Question panel says it is not connected | Model settings, instructions file or search missing | Container log: `chat_instructions_unavailable`, `document_search_misconfigured`; the sentence shown names which part | Complete the list under "The question panel and search" |
+| Question panel says it is not connected | Model settings, instructions file or search missing | The panel's sentence does not name the part. Check `LLM_BASE_URL` and `LLM_API_KEY`, that the file at `CHAT_INSTRUCTIONS_PATH` exists, is readable and is not empty (a missing file normally logs nothing), and the search settings (log event `document_search_misconfigured` appears for a wrong value, not for an unset one). If the question box shows but each answer says questions are not connected, the log event `chat_instructions_unavailable` gives the reason: the file is over 64 KB, not UTF-8 or only blank space | Complete the list under "The question panel and search" |
 | A Viewer's answers cite no family documents | Document ids in the search index do not match llc-manager's, or the documents refresh has not run | Log event `chat_passages_hidden` (a count only; it appears only for Viewer questions) | Compare the chunk-set file names with the ids from llc-manager, and run the live chat checks (roadmap C7, C8) once as a Viewer |
 | Panel not shown to a Viewer | `CHAT_ENABLED_FOR` is `admin` or `none` | The setting | Set `all` when you decide to open it; see "Per-user rate limits" |
 | A person is told to wait | The per-user limit or the one-question-at-a-time rule | Log event `chat_rate_limited`, which carries the reason (`in_flight`, `per_minute` or `per_hour`) and the retry seconds only; the response has a `Retry-After` header | Wait and ask again; if the limit is too tight for the household, raise `CHAT_RATE_LIMIT_PER_MINUTE` or `CHAT_RATE_LIMIT_PER_HOUR` and restart |
-| First page after a restart is slow or old | Every job runs at start-up, and backends are called with a timeout of `BACKEND_TIMEOUT_SECONDS` (default 10) | `/admin/refresh-status` after a minute; this cause is unconfirmed on the real deployment | Wait for the start-up refresh to finish; if it repeats, look for a restart loop |
+| First page after a restart is slow or old | Every refresh runs at start-up, and backends are called with a timeout of `BACKEND_TIMEOUT_SECONDS` (default 10) | `/admin/refresh-status` after a minute; this cause is unconfirmed on the real deployment | Wait for the start-up refresh to finish; if it repeats, look for a restart loop |
 | SQLite "database is locked" | A second writer: another worker, another container on the same file, or an open manual `sqlite3` session holding a write | Worker count is 1; `docker ps` for a second container using the volume; close manual sessions | Run one worker and one container per database file. Writes wait up to 5 seconds before giving up |
 
 ## Not yet proven
@@ -650,6 +726,7 @@ These can be confirmed only on the real deployment:
 - The real forward-auth header: that the proxy sends `X-authentik-jwt` with the claims
   the portal expects, and replaces any client-supplied copy.
 - Document preview (PDF) on a tablet.
+- That pressing Back after sign-out shows no figures or names on the tablet.
 - That the Finances totals match the source system to the cent.
 - The collector's real payload against the intake's validation.
 - That the backends accept one call per restart and honour their key checks.
@@ -660,3 +737,7 @@ These can be confirmed only on the real deployment:
 - That the reverse proxy closes its connection when the browser leaves: ask a
   question, open another section before the answer, and look for `chat_abandoned`
   in the log.
+- That the reverse proxy's access log drops query strings, which hold search words.
+- That the backup command runs every day and a copy leaves the host.
+- That `data_stale` warnings reach a person.
+- That an upgrade and a roll back work with the real images and the real volume.

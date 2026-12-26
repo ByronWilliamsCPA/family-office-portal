@@ -416,13 +416,13 @@ async def _prepare(
         instructions = await load_instructions(deps.instructions_path)
     except InstructionsError as exc:
         logger.warning("chat_instructions_unavailable", reason=str(exc))
-        return ChatOutcome(question=text, error=MSG_NOT_CONNECTED)
+        return ChatOutcome(question=text, error=MSG_NOT_CONNECTED, unstarted=True)
     image: PreparedImage | None = None
     if question.image_bytes is not None:
         try:
             image = await anyio.to_thread.run_sync(prepare_image, question.image_bytes)
         except ImageError as exc:
-            return ChatOutcome(question=text, error=str(exc))
+            return ChatOutcome(question=text, error=str(exc), unstarted=True)
     return instructions, image
 
 

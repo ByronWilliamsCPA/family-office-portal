@@ -8,7 +8,9 @@ and portfolio, aggregated from the `llc-manager`, `pp-security-master`,
 
 A private, read-only web application built with Python/FastAPI and server-rendered
 Jinja2 templates with HTMX partial updates. All data flows through a SQLite
-read-through cache populated by scheduled refresh jobs. Authentik forward auth at
+read-through cache: scheduled refresh jobs fill it, and a collector delivers account
+balances. Document preview and download, search inside documents and the question
+panel call their services while a person waits. Authentik forward auth at
 the reverse proxy handles login; the app only validates the signed JWT it forwards
 (ADR-005).
 
@@ -16,7 +18,8 @@ Five sections: Home, Documents, Finances, Portfolio, Entities.
 
 ## Prerequisites
 
-- Python 3.12 (only; 3.13 is not yet supported)
+- Python 3.12 for development, which is what the container runs; 3.10 is the oldest
+  supported version, and CI tests 3.10 to 3.14
 - [UV](https://docs.astral.sh/uv/) package manager
 - Authentik proxy provider and Traefik forward auth configured by homelab-infra
   (contract in ADR-005)
@@ -71,8 +74,11 @@ forward auth in front of it; see ADR-005 for the full homelab-infra contract.
 # Run full test suite with coverage
 uv run pytest
 
-# Run a specific test file
-uv run pytest tests/test_auth.py -v
+# Run a specific test file (--no-cov: one file cannot meet the 80% coverage gate)
+uv run pytest tests/unit/test_middleware.py -v --no-cov
+
+# Browser checks at tablet size (see tests/e2e/README.md for the setup they need)
+uv run pytest -m e2e --no-cov
 
 # Type checking
 uv run basedpyright
@@ -110,7 +116,11 @@ Backends are optional, in pairs. Set both variables of a pair to connect a backe
 A URL with an unset, empty or whitespace key stops startup, and the error names the
 key variable. A key with no URL is allowed and logged at info level. A backend with
 no URL is "not connected": its refresh jobs skip with one log line and make no
-outbound call, and its pages show "Not connected yet".
+outbound call. Without llc-manager, Documents, Entities and the date and document
+cards on Home show "Not connected yet", and owner totals list money under "Owner
+not on file"; without pp-security-master, Portfolio leaves out the table of
+securities; without xero_crypto, Finances says the list of coins and tokens is not
+available yet.
 
 Other optional variables, each with a documented default:
 
@@ -161,7 +171,8 @@ worker. See the "Rate limiting" section of ADR-009.
 
 ### Document search and the indexer
 
-Document search finds passages in the family's documents for the question panel. It
+Document search finds passages in the family's documents, for the question panel and
+for "Search inside documents" on the Documents page, which needs no chat model. It
 uses an embedding service and a Qdrant vector database; see
 [ADR-008](docs/architecture/adr/adr-008-document-search.md) for search and
 [ADR-006](docs/architecture/adr/adr-006-document-indexer.md) for the indexer.
@@ -210,13 +221,15 @@ values need updating. Viewers cannot open it; the Finances page links to it for 
 `Dockerfile` builds a distroless image (DHI Python 3.12) that compiles Tailwind in
 the builder stage and runs as UID 65532. `.github/workflows/build-image.yml`
 smoke-tests, pushes, and signs `ghcr.io/byronwilliamscpa/family-office-portal`
-with `sha-<short>` tags for the homelab-infra stack to pin.
+with `sha-<short>` tags from `main`, and a version tag for a release, for the
+homelab-infra stack to pin.
 
 ## Operations
 
 [docs/operations/runbook.md](docs/operations/runbook.md) is the operations runbook: what
-runs where, start-up checks, backups and restore, scheduling the indexer commands,
-health and staleness, the balance intake, secrets, and troubleshooting.
+runs where, start-up checks, backups and restore, upgrade and roll back, scheduling
+the indexer commands, health and staleness, the balance intake, secrets, and
+troubleshooting.
 
 ## Architecture
 
@@ -227,6 +240,9 @@ Key design decisions are documented as ADRs in `docs/architecture/adr/`:
 - [ADR-003](docs/architecture/adr/adr-003-backend-data-aggregation.md) -- SQLite read-through cache
 - [ADR-005](docs/architecture/adr/adr-005-authentication-authentik-forward-auth.md) -- Authentik forward-auth authentication
 - [ADR-006](docs/architecture/adr/adr-006-document-indexer.md) -- document indexer as a scheduled command
+- [ADR-007](docs/architecture/adr/adr-007-live-document-file-proxy.md) -- document files streamed per request
+- [ADR-008](docs/architecture/adr/adr-008-document-search.md) -- document search
+- [ADR-009](docs/architecture/adr/adr-009-chat-live-model-call.md) -- question panel with a live model call
 
 ## Contributing
 

@@ -44,7 +44,9 @@ Example: `fix(middleware): validate aud claim before returning 200`
 
 ## Code Style
 
-- Python 3.12 only.
+- Python 3.12 for development and the container; application code must also run on
+  3.10, the oldest supported version (CI tests 3.10 to 3.14), so use nothing added in
+  3.11 or later.
 - Formatting and linting: `uv run ruff format .` and `uv run ruff check --fix .`
 - Type checking: `uv run basedpyright`
 - Run `uv run pre-commit run --all-files` before every commit; the hooks enforce
@@ -55,8 +57,8 @@ Example: `fix(middleware): validate aud claim before returning 200`
 - Overall line coverage must remain at or above 80%.
 - Critical paths (Authentik JWT middleware in `app/middleware/`, cache reads and staleness
   logic in `app/cache.py`) must remain at or above 95% coverage.
-- Run `uv run pytest` locally before opening a PR. CI will run unit and integration
-  test suites on every push.
+- Run `uv run pytest` locally before opening a PR. CI runs the unit and integration
+  test suites on pull requests and on pushes to `main` and `develop`.
 - New features must include unit tests; resilience scenarios (backend 500s,
   stale data) must include integration coverage per ADR-003.
 

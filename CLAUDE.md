@@ -35,8 +35,8 @@ uv run uvicorn app.main:app --reload --port 8000
 # Run the full test suite with coverage
 uv run pytest
 
-# Run a single test file
-uv run pytest tests/test_auth.py -v
+# Run a single test file (--no-cov: one file cannot meet the 80% coverage gate)
+uv run pytest tests/unit/test_middleware.py -v --no-cov
 
 # Type check
 uv run basedpyright
@@ -76,7 +76,14 @@ app/
                        # prompt, image prep, model client, answer rendering,
                        # and the per-user question limiter (limits.py)
   middleware/          # Authentik forward-auth JWT validation middleware (ADR-005)
+                       # and the response headers (security_headers.py)
   access_log.py        # Cuts query strings from uvicorn log lines
+  logging_setup.py     # structlog writes one JSON object per line
+  errors.py            # Plain-English error pages; JSON for admin and API callers
+  origin.py            # Cross-site check for routes a browser can post to
+  url_check.py         # Shared check for configured service URLs
+  document_files.py    # Streams document preview and download (ADR-007)
+  entity_status.py     # llc-manager's compliance status as portal labels
   routes/              # One module per section: home, documents, finances,
                        # portfolio, entities, health, admin; plus balances
                        # (POST /api/v1/balances, the key-authenticated intake)
@@ -124,8 +131,10 @@ directly. Its only inbound write is the balance intake
 (`POST /api/v1/balances`), where a collector delivers account balances into the
 portal's own SQLite cache (ADR-003 and ADR-005 amendments of 2026-10-05).
 
-**Current phase**: the portal foundation is built: settings, SQLite schema, cache
-readers, refresh scheduler, Authentik auth, five section templates, Docker image.
+**Current phase**: most of the code for the first release is built: sign-in, the
+five sections, balance intake and totals, document finding, preview, download and
+search inside documents, the question panel, backups and the Docker image. What is
+left is in `docs/planning/roadmap.md`.
 
 Key documents to read before making architectural or data-model decisions:
 
@@ -211,8 +220,10 @@ Key documents to read before making architectural or data-model decisions:
   unset is "not connected": its refresh jobs skip with one log line and make no
   outbound call. #ASSUME backends implement the key check.
   #VERIFY with each backend before its URL and key are set in the deployment.
-- **Logging**: `structlog` in structured JSON format. Never log financial values,
-  document contents, or email addresses beyond INFO-level auth events.
+- **Logging**: `structlog` in structured JSON format, set up in
+  `app/logging_setup.py`; a traceback stays plain text so local values are never
+  recorded. Never log financial values, document contents, or email addresses
+  beyond INFO-level auth events.
 
 ## Authentication rules
 
@@ -285,8 +296,9 @@ Never implement password-based auth, OAuth flows, or session cookies.
     the section is as fresh as the provider whose latest delivery is oldest
   - `documents` (llc-manager documents endpoint): 24 hours
 - Viewers and Admins see the same balance figures (totals, per-owner totals,
-  and cash account names). Only confidential documents and the `/admin` pages
-  are limited to Admin.
+  and cash account names). Confidential documents and the `/admin` pages are
+  limited to Admin, and so is the question panel unless `CHAT_ENABLED_FOR` is
+  `all`.
 - A stale section must show the last cached value plus a "last updated [time]" label.
   Never show a blank section or an unhandled error to a primary user.
 - Never add a reassurance for a state the cache cannot support. Home says
@@ -418,8 +430,10 @@ startup checks only; no client calls data-ingestor yet). Startup exits 1, naming
 the key variable, when a URL is set and its key is unset, empty or whitespace. A
 key with no URL is allowed and logged at info level. A set URL that is not http
 or https with a usable host and port also exits 1. A backend with no URL is
-"not connected": its refresh jobs skip and its pages show "Not connected yet"
-(see the ADR-003 amendment of 2026-09-30).
+"not connected": its refresh jobs skip, and llc-manager pages show "Not
+connected yet" (Portfolio leaves out the securities table without
+pp-security-master; Finances says the coin list is not available yet without
+xero_crypto; see the ADR-003 amendment of 2026-09-30).
 
 Other optional variables, with documented defaults: `FO_ADMIN_GROUP`
 (`fo-admin`), `FO_VIEWER_GROUP` (`fo-viewer`), `BACKEND_TIMEOUT_SECONDS` (10),
