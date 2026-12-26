@@ -311,9 +311,9 @@ def test_a_table_rule_row_is_dropped(line: str) -> None:
 
 @pytest.mark.parametrize(
     "line",
-    ["Stocks - bonds | cash", "| - 12 |", "---", "|  |"],
+    ["Stocks - bonds | cash", "| - 12 |", "---", "|  |", "| - | |"],
 )
 def test_a_line_with_more_than_rule_marks_is_kept(line: str) -> None:
-    """Only a line that is nothing but bars, dashes and colons goes."""
+    """Only a row whose every cell is dashes goes; a dash beside a blank stays."""
     out = answer_paragraphs(f"Heading\n{line}\nCell")
     assert line.strip() in out[0]
