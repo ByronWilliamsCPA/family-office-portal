@@ -183,10 +183,11 @@ Key documents to read before making architectural or data-model decisions:
   keeping each service's newest success and error. An hourly `check_stale_data`
   job warns about data that stopped updating. Every job has a 3600 s misfire
   grace. A refresh that fails on transport, timeout or 5xx is tried again after
-  300 and 900 s (`EARLY_RETRY_DELAYS_SECONDS`). Each job runs at most once at a
-  time, and every SQLite write, including the balance intake and the refresh
-  log, goes through `app.scheduler._WRITE_LOCK`. The services the admin status
-  lists are `app.scheduler.SERVICES`.
+  300 and 900 s (`EARLY_RETRY_DELAYS_SECONDS`; once each until it next
+  succeeds). Each job runs at most once at a time, and every SQLite write,
+  including the balance intake and the refresh log, goes through
+  `app.scheduler._WRITE_LOCK`. The services the admin status lists are
+  `app.scheduler.SERVICES`.
 - **Paging**: refresh jobs read `{items, total}` pages until `total` rows arrive.
   A short or runaway page set fails the refresh and keeps the old cache; never
   replace cached rows with a partial set. A multi-page read with fewer distinct

@@ -37,8 +37,11 @@ check also runs once when the app starts.
 
 A job never runs twice at once; a run that is still going makes the next one skip.
 Every job may start up to one hour late and still run. A refresh that cannot reach its
-backend, times out or gets a 5xx is tried again after 5 and then 15 minutes. A backend
-with no URL set is "not connected": its job logs one line and makes no outbound call.
+backend, times out or gets a 5xx is tried again after 5 and then 15 minutes. Each job gets
+those two extra runs once, until it next succeeds or the portal restarts; after that it
+waits for its normal time. A run that had already waited out a rate limit (429) gets
+none, and a refresh started by an admin is never retried. A backend with no URL set is
+"not connected": its job logs one line and makes no outbound call.
 
 Because every refresh runs at start-up, each restart calls every connected backend. A
 restart loop therefore calls the backends repeatedly.

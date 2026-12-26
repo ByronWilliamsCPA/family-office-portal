@@ -99,6 +99,8 @@ def _decode(raw: bytes) -> Image.Image | str:
         # Not ImageOps.exif_transpose: after turning, it rewrites the EXIF
         # block, and one badly typed field there makes that raise. The block
         # is dropped on re-encoding anyway.
+        # load() first: a PNG can carry its orientation behind the pixels.
+        source.load()
         turn = _TURNS.get(source.getexif().get(ExifTags.Base.Orientation, 1))
         upright = source if turn is None else source.transpose(turn)
         return upright.convert("RGB")

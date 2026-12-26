@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import io
 import struct
+import zlib
 
 import pytest
 from PIL import Image, ImageOps
@@ -202,6 +203,23 @@ def test_every_orientation_matches_pillow(orientation: int) -> None:
     ):
         assert got.size == want.size
         assert got.tobytes() == want.tobytes()
+
+
+def test_an_orientation_stored_after_the_pixels_is_applied() -> None:
+    """A PNG can carry its orientation as XMP text behind the pixel data."""
+    exif = Image.Exif()
+    exif[0x010F] = "SyntheticMaker"  # EXIF up front, with no orientation in it
+    out = io.BytesIO()
+    Image.new("RGB", (60, 20)).save(out, format="PNG", exif=exif)
+    data = out.getvalue()
+    xmp = b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><a tiff:Orientation="6"/></x:xmpmeta>'
+    chunk = b"iTXtXML:com.adobe.xmp\0\0\0\0\0" + xmp
+    late = (
+        struct.pack(">I", len(chunk) - 4) + chunk + struct.pack(">I", zlib.crc32(chunk))
+    )
+    end = data.rindex(b"IEND") - 4
+    prepared = prepare_image(data[:end] + late + data[end:])
+    assert (prepared.width, prepared.height) == (20, 60)
 
 
 @pytest.mark.parametrize("error", [TypeError, AttributeError, KeyError, struct.error])
