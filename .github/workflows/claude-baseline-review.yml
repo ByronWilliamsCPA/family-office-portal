@@ -36,7 +36,7 @@ jobs:
     # ByronWilliamsCPA/.github main. `gh api
     # repos/ByronWilliamsCPA/.github/compare/main...<sha> --jq .status` must not
     # return "diverged". Renovate tracks this pin.
-    uses: ByronWilliamsCPA/.github/.github/workflows/claude-baseline-review.yml@79bf84c73af866a34f968262f2631f938c659d77  # main
+    uses: ByronWilliamsCPA/.github/.github/workflows/claude-baseline-review.yml@100d3dee8cab864dd67273d45f65f35467aa895f  # main
     with:
       repo-description: >-
         a secure family estate portal consolidating entities, finances,
