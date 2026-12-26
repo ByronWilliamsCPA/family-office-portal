@@ -144,6 +144,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The portal's log lines are now one JSON object each, with `event`, `level` and `timestamp`, so warnings such as `data_stale` can be forwarded without parsing console text. Uvicorn's own lines are unchanged
 - The list under an answer separates the sources the answer named from the other documents that were checked
 - Search keeps half of its places for family documents and half for tax rules when both have results, so one cannot push out the other
 - Document lists show the owner and date, so documents with the same name can be told apart, and say when search results are cut at 50

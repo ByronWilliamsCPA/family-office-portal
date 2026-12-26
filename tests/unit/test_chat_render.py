@@ -298,3 +298,22 @@ def test_a_tax_law_citation_does_not_credit_a_document_with_its_title() -> None:
     assert _named(answer, document, law) == [passage_label(law)]
     cited = "See (Power of Attorney.pdf (May 1, 2019), page 3)."
     assert passage_label(document) in _named(cited, document, law)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["|---|---|", "| :--- | ---: |", "--- | ---", "  |-|  "],
+)
+def test_a_table_rule_row_is_dropped(line: str) -> None:
+    """The row of dashes under a table's heading says nothing."""
+    assert answer_paragraphs(f"Heading\n{line}\nCell") == ("Heading\nCell",)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Stocks - bonds | cash", "| - 12 |", "---", "|  |", "| - | |"],
+)
+def test_a_line_with_more_than_rule_marks_is_kept(line: str) -> None:
+    """Only a row whose every cell is dashes goes; a dash beside a blank stays."""
+    out = answer_paragraphs(f"Heading\n{line}\nCell")
+    assert line.strip() in out[0]

@@ -265,35 +265,49 @@ async def visible_results(
         if not isinstance(citation, DocumentCitation):
             kept.append(result)
             continue
-        document_id = citation.document_id
-        row = None
-        if document_id:
-            if document_id not in rows:
-                rows[document_id] = await cache.get_document(
-                    document_id, include_confidential=is_admin
-                )
-            row = rows[document_id]
+        row = await _cached_row(citation.document_id, rows, is_admin=is_admin)
         if row is not None:
-            citation = replace(
-                citation,
-                title=row["name"] or citation.title,
-                document_date=clean_date(row["document_date"])
-                or citation.document_date,
-            )
+            kept.append(replace(result, citation=_as_cached(citation, row)))
         elif is_admin:
-            citation = replace(citation, document_id=None)
+            # The portal does not hold it, so no link is built to it.
+            unlinked = replace(citation, document_id=None)
+            kept.append(replace(result, citation=unlinked))
         else:
-            # Hidden as confidential is expected; absent from the portal is
-            # not, and is the only sign that the two sets of ids disagree.
-            if not document_id or not await cache.get_document(
-                document_id, include_confidential=True
-            ):
-                unknown += 1
-            continue
-        kept.append(replace(result, citation=citation))
+            unknown += await _absent(citation.document_id)
     if unknown:
         logger.warning("chat_passages_hidden", count=unknown)
     return tuple(kept)
+
+
+async def _cached_row(
+    document_id: str | None,
+    rows: dict[str, aiosqlite.Row | None],
+    *,
+    is_admin: bool,
+) -> aiosqlite.Row | None:
+    if not document_id:
+        return None
+    if document_id not in rows:
+        rows[document_id] = await cache.get_document(
+            document_id, include_confidential=is_admin
+        )
+    return rows[document_id]
+
+
+def _as_cached(citation: DocumentCitation, row: aiosqlite.Row) -> DocumentCitation:
+    return replace(
+        citation,
+        title=row["name"] or citation.title,
+        document_date=clean_date(row["document_date"]) or citation.document_date,
+    )
+
+
+async def _absent(document_id: str | None) -> bool:
+    # Hidden as confidential is expected; absent from the portal is not, and is
+    # the only sign that the search index and the cache disagree about ids.
+    return not document_id or not await cache.get_document(
+        document_id, include_confidential=True
+    )
 
 
 async def _search(

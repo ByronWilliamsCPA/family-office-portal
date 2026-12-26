@@ -160,7 +160,7 @@ Treat exit 1 as urgent. The log line says which case it is:
 | `backup_unreadable` | An earlier backup could not be opened, so it could not be checked. The new backup was written | Look at the named files (often their owner or mode after a copy made as root). Fix or move them |
 | `backup_dated_in_the_future` | A kept backup is named later than now: a clock was wrong. The new backup was written | Check the host clock, then rename or move the named files |
 | `backup_rotation_failed` | The new backup was written, but the named old files could not be deleted | Check their owner and the directory's permissions |
-| `backup_failed` | No backup was written: the database could not be copied or failed SQLite's integrity check, the disk is full, the directory cannot be written, or another run is still going (`reason=already_running`) | Fix the cause and run it again |
+| `backup_failed` | No backup was written: the database could not be copied or failed SQLite's integrity check, the disk is full, the directory cannot be written, or another run is still going (`reason` is `already_running`) | Fix the cause and run it again |
 
 While runs are refused, no new backup is made, and the `*.db.refused` files are
 the only copies of the newest days. Do not delete them. Do not restore one as it
